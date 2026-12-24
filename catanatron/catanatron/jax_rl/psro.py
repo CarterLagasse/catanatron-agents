@@ -19,10 +19,22 @@ Train:
     python -m catanatron.jax_rl.psro --run-dir runs/psro --iterations 12
     python -m catanatron.jax_rl.psro --run-dir runs/psro4 --num-players 4 \
         --init-from runs/gpu/ppo/selected.npz
+
+Options added after the first runs (PSRO_AND_SKILLS.md explains why):
+    --patience N           stop once the newest response rates no higher than the
+                           best one from N rounds before, beyond the noise
+    --max-members N        drop the oldest unused networks past N, so evaluation
+                           time stops growing
+    --seed-member N=PATH   start the population with other agents, e.g. older runs
+    --seed-skills PATH     start it with every skill of a skill network (skills.py)
+    --response-skills cycle  train each response with the next skill's style
+    --response-init init   start every response from the warm start, not the last one
 """
 
 import argparse
 import json
+import math
+import re
 import time
 from dataclasses import asdict, dataclass, replace
 from functools import partial
@@ -36,6 +48,14 @@ from catanatron.jax_rl import checkpoint
 from catanatron.jax_rl.bots import SCRIPTED_NAMES
 from catanatron.jax_rl.evaluate import Arena
 from catanatron.jax_rl.ppo import PPOConfig, Trainer, load_init_params, reset_pool_games
+from catanatron.jax_rl.skills import (
+    DEFAULT_STYLE_SCALE,
+    SKILL_NONE,
+    parse_skills,
+    skill_index,
+)
+
+RESPONSE_INITS = ("previous", "init")
 
 
 @partial(jax.jit, static_argnames=("iterations",))
@@ -73,6 +93,51 @@ def exploitability(payoffs, strategy):
     return float(np.max(np.asarray(payoffs) @ np.asarray(strategy)))
 
 
+def payoff_sd(num_players):
+    """Standard deviation of one game's payoff between equal players: +1 for a win
+    (probability 1/P) and -1/(P-1) for a loss."""
+    p = 1.0 / num_players
+    loss = 1.0 / (num_players - 1)
+    return math.sqrt(p + (1 - p) * loss * loss)
+
+
+def ratings(meta, members):
+    """Least-squares ratings r (meta[i, j] ~ r_i - r_j) of some members of an
+    antisymmetric meta-game. For a complete matrix they are its row means."""
+    return np.asarray(meta)[np.ix_(members, members)].mean(axis=1)
+
+
+def rating_progress(payoffs, kinds, names, iterations, patience, num_players, games):
+    """(gain, se) for the stopping rule: how far the newest response's rating is
+    above the best rating among responses from `patience` or more rounds earlier,
+    and that difference's standard error. None until enough responses exist.
+
+    iterations are the response numbers so far; games is how many games a payoff
+    entry is based on. Responses dropped by --max-members are skipped.
+    """
+    if patience <= 0 or len(iterations) <= patience:
+        return None
+    index = {name: i for i, name in enumerate(names)}
+    newest = index.get(f"br_{iterations[-1]:02d}")
+    earlier = [
+        index[f"br_{it:02d}"]
+        for it in iterations[:-patience]
+        if f"br_{it:02d}" in index
+    ]
+    if newest is None or not earlier:
+        return None
+    payoffs = np.asarray(payoffs)
+    networks = [i for i, k in enumerate(kinds) if k < 0]
+    rating = dict(zip(networks, ratings((payoffs - payoffs.T) / 2.0, networks)))
+    gain = rating[newest] - max(rating[i] for i in earlier)
+    # A meta entry averages one match (1v1) or two independent ones; a rating
+    # averages a row of entries, and two ratings share little.
+    entry = payoff_sd(num_players) / math.sqrt(max(games, 1.0))
+    if num_players > 2:
+        entry /= math.sqrt(2.0)
+    return gain, entry * math.sqrt(2.0 / len(networks))
+
+
 @dataclass(frozen=True)
 class PSROConfig:
     map_type: str = "BASE"
@@ -96,15 +161,47 @@ class PSROConfig:
     eval_envs: int = 128
     eval_ticks: int = 800
     seed: int = 0
+    # Early stop: once the newest response rates no more than min_gain_se standard
+    # errors above the best response from `patience` rounds before it. Ratings
+    # pool every payoff entry, so they see progress no single round's gain can
+    # (see rating_progress). 0 runs every iteration.
+    patience: int = 0
+    min_gain_se: float = 2.0
+    # Keep at most this many networks: past it, the oldest network with no weight
+    # in the mixture leaves (its file stays). Bounds evaluation time, which grows
+    # with the population. 0 keeps everyone.
+    max_members: int = 0
+    # Where each response starts: "previous" continues the last response, "init"
+    # restarts from the run's starting network (the warm start, if any).
+    response_init: str = "previous"
+    # Skills (skills.py). Network members then take these skill inputs.
+    skills: tuple = ()
+    style_scale: float = DEFAULT_STYLE_SCALE
+    # The skill each response plays and earns a style bonus for: "none" (a plain
+    # best response), "cycle" (response i plays skill i mod K) or a skill name.
+    response_skills: str = "none"
+
+
+def response_skill(config, iteration):
+    """Skill index the response of `iteration` plays, or SKILL_NONE."""
+    if not config.skills or config.response_skills == "none":
+        return SKILL_NONE
+    if config.response_skills == "cycle":
+        return iteration % len(config.skills)
+    return skill_index(config.skills, config.response_skills)
 
 
 class Population:
-    """Members are scripted bots (params None) or networks. Holds the payoff matrix."""
+    """Members are scripted bots (params None) or networks. Holds the payoff matrix.
+
+    A network member also has a skill: the skill input it plays with, or SKILL_NONE.
+    Several members can share one network with different skills."""
 
     def __init__(self):
         self.names = []
         self.kinds = []  # -1 for a network, otherwise bots.SCRIPTED_NAMES value
         self.params = []
+        self.skills = []
         self.payoffs = np.zeros((0, 0), np.float64)
 
     def __len__(self):
@@ -114,7 +211,7 @@ class Population:
         """The antisymmetric game the meta-solver works on (see the module docs)."""
         return (self.payoffs - self.payoffs.T) / 2.0
 
-    def add(self, name, kind, params, row, column=None):
+    def add(self, name, kind, params, row, column=None, skill=SKILL_NONE):
         """row[i] is the new member's payoff against a table of member i, and
         column[i] member i's payoff against a table of the new member. In 1v1 the
         column is -row and can be left out."""
@@ -128,12 +225,38 @@ class Population:
         self.names.append(name)
         self.kinds.append(kind)
         self.params.append(params)
+        self.skills.append(int(skill))
+
+    def remove(self, index):
+        keep = [i for i in range(len(self)) if i != index]
+        self.payoffs = self.payoffs[np.ix_(keep, keep)]
+        for attribute in ("names", "kinds", "params", "skills"):
+            values = getattr(self, attribute)
+            setattr(self, attribute, [values[i] for i in keep])
+
+    def prune(self, strategy, max_members, keep=("init",)):
+        """Drops the oldest networks with no weight in `strategy` until at most
+        max_members networks remain. Returns the strategy over who is left."""
+        strategy = list(strategy)
+        while max_members > 0:
+            networks = [i for i, k in enumerate(self.kinds) if k < 0]
+            if len(networks) <= max_members:
+                break
+            idle = [
+                i for i in networks if strategy[i] <= 0 and self.names[i] not in keep
+            ]
+            if not idle:
+                break
+            self.remove(idle[0])
+            del strategy[idle[0]]
+        return np.asarray(strategy)
 
     def save(self, run_dir, config, strategy, history):
         run_dir = Path(run_dir)
         data = {
             "names": self.names,
             "kinds": self.kinds,
+            "skills": self.skills,
             "payoffs": self.payoffs.tolist(),
             "strategy": list(map(float, strategy)),
             "history": history,
@@ -141,6 +264,7 @@ class Population:
             "rounds": config.rounds,
             "map_type": config.map_type,
             "num_players": config.num_players,
+            "skill_names": list(config.skills),
         }
         temporary = run_dir / "population.tmp.json"
         temporary.write_text(json.dumps(data, indent=1))
@@ -151,35 +275,42 @@ def _bot_name(kind):
     return next(n for n, v in SCRIPTED_NAMES.items() if v == kind)
 
 
-def _match(arena, kind_a, params_a, kind_b, params_b, key):
-    """Payoff of A in one seat against B in every other seat."""
+def _match(arena, a, b, key):
+    """Summary of A in one seat against B in every other seat. A and B are
+    (kind, params, skill) members."""
+    (kind_a, params_a, skill_a), (kind_b, params_b, skill_b) = a, b
     if kind_a < 0 and kind_b < 0:
-        return arena.against_network(key, params_a, params_b)["payoff"]
+        return arena.against_network(key, params_a, params_b, skill_a, skill_b)
     if kind_a < 0:
-        return arena.against_scripted(key, params_a, _bot_name(kind_b))["payoff"]
+        return arena.against_scripted(key, params_a, _bot_name(kind_b), skill=skill_a)
     if kind_b < 0:
         if arena.env.num_players == 2:  # zero-sum: reuse the network's match
-            return -arena.against_scripted(key, params_b, _bot_name(kind_a))["payoff"]
-        return arena.scripted_against(key, _bot_name(kind_a), params_b)["payoff"]
+            result = arena.against_scripted(
+                key, params_b, _bot_name(kind_a), skill=skill_b
+            )
+            return dict(result, payoff=-result["payoff"])
+        return arena.scripted_against(key, _bot_name(kind_a), params_b, skill=skill_b)
     return _scripted_vs_scripted(arena, kind_a, kind_b, key)
 
 
-def evaluate_member(arena, population, kind, params, key):
+def evaluate_member(arena, population, kind, params, key, skill=SKILL_NONE):
     """Payoff of a new member against a table of each member already in the
     population. With more than 2 players, also returns each member's payoff
-    against a table of the new member; in 1v1 that column is None."""
+    against a table of the new member; in 1v1 that column is None. The third
+    value is how many games each row entry is based on."""
     multiplayer = arena.env.num_players > 2
-    row, column = [], []
-    for member_kind, member_params in zip(population.kinds, population.params):
+    new = (kind, params, skill)
+    row, column, games = [], [], []
+    for member in zip(population.kinds, population.params, population.skills):
         if multiplayer:
             key, k_row, k_column = jax.random.split(key, 3)
-            column.append(
-                _match(arena, member_kind, member_params, kind, params, k_column)
-            )
+            column.append(_match(arena, member, new, k_column)["payoff"])
         else:  # the 1v1 key sequence, so old runs reproduce
             key, k_row = jax.random.split(key)
-        row.append(_match(arena, kind, params, member_kind, member_params, k_row))
-    return row, (column if multiplayer else None)
+        result = _match(arena, new, member, k_row)
+        row.append(result["payoff"])
+        games.append(result["games"])
+    return row, (column if multiplayer else None), games
 
 
 def _scripted_vs_scripted(arena, kind_a, kind_b, key):
@@ -188,7 +319,7 @@ def _scripted_vs_scripted(arena, kind_a, kind_b, key):
     counts = jax.jit(
         lambda k: arena._play(k, scripted_policy(kind_a), scripted_policy(kind_b))
     )(key)
-    return arena._summary(counts)["payoff"]
+    return arena._summary(counts)
 
 
 def _response_config(config, timesteps, seed):
@@ -207,13 +338,28 @@ def _response_config(config, timesteps, seed):
         learning_rate=config.learning_rate,
         final_learning_rate=config.learning_rate / 4,
         phase_iterations=config.phase_iterations,
+        skills=config.skills,
+        style_scale=config.style_scale,
         seed=seed,
     )
 
 
-def train_response(trainer, population, strategy, params, key, rng, log, label):
+def train_response(
+    trainer,
+    population,
+    strategy,
+    params,
+    key,
+    rng,
+    log,
+    label,
+    learner_skill=SKILL_NONE,
+):
     """PPO against opponents sampled from the meta-strategy. Trainer's compiled step
-    is reused across PSRO iterations, so only the first one pays for compilation."""
+    is reused across PSRO iterations, so only the first one pays for compilation.
+
+    With skills the response plays `learner_skill`, and each sampled opponent plays
+    with its own member skill."""
     config = trainer.config
     key, k_carry = jax.random.split(key)
     opt_state = trainer.optimizer.init(params)
@@ -224,9 +370,11 @@ def train_response(trainer, population, strategy, params, key, rng, log, label):
     def sample_segments():
         picks = rng.choice(len(population), config.pool_segments, p=strategy)
         members = [(population.kinds[i], population.params[i]) for i in picks]
-        return trainer.stack_segments(members, params)
+        pool_params, pool_kinds = trainer.stack_segments(members, params)
+        plan = trainer.skill_plan(learner_skill, [population.skills[i] for i in picks])
+        return pool_params, pool_kinds, plan
 
-    pool_params, pool_kinds = sample_segments()
+    pool_params, pool_kinds, plan = sample_segments()
     start = time.time()
     window = {"wins": 0.0, "losses": 0.0, "games": 0.0}
     iterations = trainer.iterations
@@ -234,13 +382,21 @@ def train_response(trainer, population, strategy, params, key, rng, log, label):
         progress = (iteration - 1) / max(iterations - 1, 1)
         key, k_iter, k_reset = jax.random.split(key, 3)
         params, opt_state, carry, metrics = trainer.run_iteration(
-            params, opt_state, carry, codes, pool_params, pool_kinds, progress, k_iter
+            params,
+            opt_state,
+            carry,
+            codes,
+            pool_params,
+            pool_kinds,
+            progress,
+            k_iter,
+            plan,
         )
         window["wins"] += float(metrics["pool_wins"])
         window["losses"] += float(metrics["pool_losses"])
         window["games"] += float(metrics["pool_games"])
         if iteration % config.phase_iterations == 0:
-            pool_params, pool_kinds = sample_segments()
+            pool_params, pool_kinds, plan = sample_segments()
             carry = reset_pool_games(trainer, carry, k_reset)
         if iteration % 25 == 0 or iteration == iterations:
             games = max(window["games"], 1.0)
@@ -264,6 +420,7 @@ def _restore(population, run_dir):
     data = json.loads((run_dir / "population.json").read_text())
     population.names = data["names"]
     population.kinds = data["kinds"]
+    population.skills = data.get("skills", [SKILL_NONE] * len(data["names"]))
     population.payoffs = np.array(data["payoffs"], np.float64)
     population.params = [
         checkpoint.load_params(run_dir / f"{name}.npz")[0] if kind < 0 else None
@@ -272,17 +429,60 @@ def _restore(population, run_dir):
     return data["history"]
 
 
-def train(config, run_dir, log=print, init_params=None, resume=False, max_hours=None):
+def _save_member(run_dir, name, params, config):
+    checkpoint.save_params(
+        run_dir / f"{name}.npz",
+        params,
+        config.hidden,
+        config.rounds,
+        config.map_type,
+        config.num_players,
+        config.skills,
+    )
+
+
+def _plateaued(config, population, history):
+    """True once the newest response rates no more than min_gain_se standard
+    errors above the best response from `patience` rounds before it."""
+    if not history or "response_games" not in history[-1]:
+        return False
+    progress = rating_progress(
+        population.payoffs,
+        population.kinds,
+        population.names,
+        [h["iteration"] for h in history],
+        config.patience,
+        config.num_players,
+        history[-1]["response_games"],
+    )
+    return progress is not None and progress[0] <= config.min_gain_se * progress[1]
+
+
+def train(
+    config,
+    run_dir,
+    log=print,
+    init_params=None,
+    resume=False,
+    max_hours=None,
+    seed_members=(),
+):
     """Args:
     init_params: a trained network, e.g. from PPO. It joins the population as
         "init" and warm starts the first response, so PSRO builds on it.
     resume: continue from population.json in run_dir, if there is one.
     max_hours: don't start a response unless it should finish within this time.
+    seed_members: (name, params, skill) networks that join the population before
+        the first response, e.g. older agents or the skills of a skill network
+        (see seed_from_skills). Their params must fit this run's network.
     """
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "psro_config.json").write_text(json.dumps(asdict(config), indent=2))
     launched = time.time()
+    if config.response_init not in RESPONSE_INITS:
+        raise ValueError(f"response_init must be one of {RESPONSE_INITS}")
+    response_skill(config, 0)  # validates response_skills
 
     rng = np.random.default_rng(config.seed)
     key = jax.random.PRNGKey(config.seed)
@@ -301,9 +501,12 @@ def train(config, run_dir, log=print, init_params=None, resume=False, max_hours=
     params = (
         init_params if init_params is not None else first_trainer.init_params(k_params)
     )
+    start_params = params
     if resume and (run_dir / "population.json").exists():
         history = _restore(population, run_dir)
         params = next(p for p in reversed(population.params) if p is not None)
+        if "init" in population.names:
+            start_params = population.params[population.names.index("init")]
         key = jax.random.fold_in(key, len(history))
         rng = np.random.default_rng(config.seed + len(history))
         log(f"Resuming with {len(population)} members, {len(history)} responses done")
@@ -312,30 +515,44 @@ def train(config, run_dir, log=print, init_params=None, resume=False, max_hours=
         for name in config.scripted_population:
             key, k_eval = jax.random.split(key)
             kind = SCRIPTED_NAMES[name]
-            row, column = evaluate_member(arena, population, kind, None, k_eval)
+            row, column, _ = evaluate_member(arena, population, kind, None, k_eval)
             population.add(name, kind, None, row, column)
         if init_params is not None:
             key, k_eval = jax.random.split(key)
             frozen = jax.tree_util.tree_map(np.asarray, init_params)
-            row, column = evaluate_member(arena, population, -1, frozen, k_eval)
+            row, column, _ = evaluate_member(arena, population, -1, frozen, k_eval)
             population.add("init", -1, frozen, row, column)
-            checkpoint.save_params(
-                run_dir / "init.npz",
-                frozen,
-                config.hidden,
-                config.rounds,
-                config.map_type,
-                config.num_players,
-            )
+            _save_member(run_dir, "init", frozen, config)
             log(f"init payoffs {np.round(row, 2).tolist()}")
+        for name, member_params, skill in seed_members:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name in population.names:
+                raise ValueError(
+                    f"seed member name {name!r} is taken or not a file name"
+                )
+            key, k_eval = jax.random.split(key)
+            frozen = jax.tree_util.tree_map(np.asarray, member_params)
+            row, column, _ = evaluate_member(
+                arena, population, -1, frozen, k_eval, skill
+            )
+            population.add(name, -1, frozen, row, column, skill)
+            _save_member(run_dir, name, frozen, config)
+            log(f"{name} payoffs {np.round(row, 2).tolist()}")
         population.save(run_dir, config, solve_meta(population.meta_payoffs()), history)
 
+    sd = payoff_sd(config.num_players)
     for iteration in range(len(history), config.iterations):
         if max_hours is not None and history:
             needed = max(h["seconds"] for h in history)
             if time.time() - launched + needed > max_hours * 3600:
                 log(f"PSRO: stopping before response {iteration}, time budget reached")
                 break
+        if _plateaued(config, population, history):
+            log(
+                f"PSRO: stopping before response {iteration}: the newest response "
+                f"rates no more than {config.min_gain_se:g} standard errors above "
+                f"the best one from {config.patience} rounds before"
+            )
+            break
         started = time.time()
         strategy = solve_meta(population.meta_payoffs())
         mixture = {
@@ -343,48 +560,71 @@ def train(config, run_dir, log=print, init_params=None, resume=False, max_hours=
         }
         log(f"PSRO {iteration}: meta-strategy {mixture}")
 
+        skill = response_skill(config, iteration)
+        label = f"BR {iteration}"
+        if skill != SKILL_NONE:
+            label += f" ({config.skills[skill]})"
         trainer = first_trainer if iteration == 0 else later_trainer
+        if config.response_init == "init":
+            params = start_params
         key, k_train, k_eval = jax.random.split(key, 3)
         params, _ = train_response(
-            trainer, population, strategy, params, k_train, rng, log, f"BR {iteration}"
+            trainer, population, strategy, params, k_train, rng, log, label, skill
         )
         frozen = jax.tree_util.tree_map(np.asarray, params)
 
-        row, column = evaluate_member(arena, population, -1, frozen, k_eval)
-        response_value = float(np.dot(row, strategy))
-        name = f"br_{iteration:02d}"
-        population.add(name, -1, frozen, row, column)
-        checkpoint.save_params(
-            run_dir / f"{name}.npz",
-            frozen,
-            config.hidden,
-            config.rounds,
-            config.map_type,
-            config.num_players,
+        row, column, games = evaluate_member(
+            arena, population, -1, frozen, k_eval, skill
         )
+        response_value = float(np.dot(row, strategy))
+        # Entries are independent matches, so their variances add.
+        response_se = sd * math.sqrt(
+            float(sum(w * w / max(g, 1) for w, g in zip(strategy, games)))
+        )
+        name = f"br_{iteration:02d}"
+        population.add(name, -1, frozen, row, column, skill)
+        _save_member(run_dir, name, frozen, config)
 
         strategy = solve_meta(population.meta_payoffs())
+        exploitable = exploitability(population.meta_payoffs(), strategy)
+        if config.max_members:
+            strategy = population.prune(
+                strategy, config.max_members, keep=("init", name)
+            )
         history.append(
             {
                 "iteration": iteration,
                 # > 0 means the old mixture could still be exploited.
                 "response_vs_previous_mixture": response_value,
-                "exploitability_within_population": exploitability(
-                    population.meta_payoffs(), strategy
-                ),
+                "response_se": response_se,
+                "response_games": float(np.mean(games)),
+                "exploitability_within_population": exploitable,
                 "seconds": time.time() - started,
             }
         )
         population.save(run_dir, config, strategy, history)
         log(
-            f"PSRO {iteration}: {name} payoff vs previous mixture {response_value:+.3f}, "
-            f"row {np.round(row, 2).tolist()}, took {history[-1]['seconds'] / 60:.1f} min"
+            f"PSRO {iteration}: {name} payoff vs previous mixture {response_value:+.3f} "
+            f"(SE {response_se:.3f}), row {np.round(row, 2).tolist()}, "
+            f"took {history[-1]['seconds'] / 60:.1f} min"
         )
 
     return population
 
 
-def main():
+def seed_from_skills(path, num_players, skills=None):
+    """One seed member per skill of a skill network: [(name, params, skill)]."""
+    params, meta = checkpoint.load_params(path)
+    names = tuple(meta.get("skills", ()))
+    if not names:
+        raise ValueError(f"{path} was not trained with skills")
+    if skills and tuple(skills) != names:
+        raise ValueError(f"{path} has skills {names}, not {tuple(skills)}")
+    params = load_init_params(path, num_players, names)
+    return [(f"skill_{name}", params, index) for index, name in enumerate(names)]
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--run-dir", default="runs/psro")
     parser.add_argument(
@@ -409,6 +649,7 @@ def main():
     parser.add_argument("--num-envs", type=int, default=PSROConfig.num_envs)
     parser.add_argument("--hidden", type=int, default=PSROConfig.hidden)
     parser.add_argument("--rounds", type=int, default=PSROConfig.rounds)
+    parser.add_argument("--self-fraction", type=float, default=PSROConfig.self_fraction)
     parser.add_argument(
         "--eval-envs",
         type=int,
@@ -434,11 +675,67 @@ def main():
         help="checkpoint to warm start from; a 1v1 one is widened for more players",
     )
     parser.add_argument(
+        "--seed-member",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="a checkpoint that joins the population before the first response; "
+        "repeat for several",
+    )
+    parser.add_argument(
+        "--seed-skills",
+        default=None,
+        help="a skill network (ppo --skills); each of its skills joins the population",
+    )
+    parser.add_argument(
+        "--skills",
+        default="",
+        help="skill inputs for every network member; taken from --seed-skills if unset",
+    )
+    parser.add_argument("--style-scale", type=float, default=PSROConfig.style_scale)
+    parser.add_argument(
+        "--response-skills",
+        default=PSROConfig.response_skills,
+        help="'none', 'cycle' or a skill name: the style each response is trained in",
+    )
+    parser.add_argument(
+        "--response-init",
+        default=PSROConfig.response_init,
+        choices=RESPONSE_INITS,
+        help="start each response from the previous one, or from the warm start",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=PSROConfig.patience,
+        help="stop once the newest response rates no higher than the best one from "
+        "this many rounds before (0: never stop early)",
+    )
+    parser.add_argument(
+        "--min-gain-se",
+        type=float,
+        default=PSROConfig.min_gain_se,
+        help="a rating gain counts as real above this many standard errors",
+    )
+    parser.add_argument(
+        "--max-members",
+        type=int,
+        default=PSROConfig.max_members,
+        help="cap on network members; the oldest unused ones leave (0: no cap)",
+    )
+    parser.add_argument(
         "--resume", action="store_true", help="continue the run in --run-dir"
     )
     parser.add_argument("--max-hours", type=float, default=None)
     parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    skills = parse_skills(args.skills)
+    if args.seed_skills and not skills:
+        skills = tuple(checkpoint.load_params(args.seed_skills)[1].get("skills", ()))
     config = replace(
         PSROConfig(),
         map_type=args.map_type,
@@ -449,20 +746,40 @@ def main():
         num_envs=args.num_envs,
         hidden=args.hidden,
         rounds=args.rounds,
+        self_fraction=args.self_fraction,
         eval_envs=args.eval_envs,
         eval_ticks=args.eval_ticks,
-        scripted_population=tuple(args.scripted_population.split(",")),
+        scripted_population=tuple(n for n in args.scripted_population.split(",") if n),
+        patience=args.patience,
+        min_gain_se=args.min_gain_se,
+        max_members=args.max_members,
+        response_init=args.response_init,
+        skills=skills,
+        style_scale=args.style_scale,
+        response_skills=args.response_skills,
         seed=args.seed,
     )
     init_params = (
-        load_init_params(args.init_from, config.num_players) if args.init_from else None
+        load_init_params(args.init_from, config.num_players, config.skills)
+        if args.init_from
+        else None
     )
+    seed_members = []
+    for spec in args.seed_member:
+        name, _, path = spec.partition("=")
+        params = load_init_params(path, config.num_players, config.skills)
+        seed_members.append((name, params, SKILL_NONE))
+    if args.seed_skills:
+        seed_members += seed_from_skills(
+            args.seed_skills, config.num_players, config.skills
+        )
     train(
         config,
         args.run_dir,
         init_params=init_params,
         resume=args.resume,
         max_hours=args.max_hours,
+        seed_members=seed_members,
     )
 
 

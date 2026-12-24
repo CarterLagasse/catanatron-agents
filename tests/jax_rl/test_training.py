@@ -41,6 +41,19 @@ TINY = dict(
 )
 
 
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"pool_segments": 0}, "pool_segments"),
+        ({"num_envs": 1}, "Opponent groups"),
+        ({"num_minibatches": 256}, "Too few learner samples"),
+    ],
+)
+def test_invalid_training_batches(changes, message):
+    with pytest.raises(ValueError, match=message):
+        Trainer(PPOConfig(**{**TINY, **changes}))
+
+
 def _gae_inputs(seats, rewards, dones, values, learner=None):
     t = len(seats)
     learner = np.ones(t, bool) if learner is None else np.array(learner)
@@ -164,7 +177,13 @@ def test_ppo_smoke_and_checkpoint_round_trip(tmp_path):
     assert (tmp_path / "metrics.jsonl").read_text().count("\n") == 2
 
     loaded, meta = checkpoint.load_params(tmp_path / "latest.npz")
-    assert meta == {"hidden": 8, "rounds": 1, "map_type": "MINI", "num_players": 2}
+    assert meta == {
+        "hidden": 8,
+        "rounds": 1,
+        "map_type": "MINI",
+        "num_players": 2,
+        "skills": [],
+    }
     flat_a = jax.tree_util.tree_leaves(params)
     flat_b = jax.tree_util.tree_leaves(loaded)
     assert len(flat_a) == len(flat_b)

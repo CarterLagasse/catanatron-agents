@@ -44,7 +44,7 @@ way after a cut. It covers every holder and cut for 3 players with road lengths 
 
 Earlier rule fixes came from upstream:
 - deterministic discards (#362);
-- 6s and 8s kept apart in the spiral placement (#363);
+- 6s and 8s kept apfart in the spiral placement (#363);
 - the Friendly Robber option (#366);
 - no building through an opponent's settlement at the end of a road (#377).
 
@@ -55,6 +55,7 @@ This repository is a local fork of the original [catanatron](https://github.com/
 ### Trained Agents (`agents/`)
 - The PPO and PSRO agents behind the web UI's Easy, Medium and Hard opponents, trained with `jax_rl/`
 - Their strength is in the JAX [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md)
+- JAX PPO on an RTX 4050 recorded **~300× the reported training throughput** of legacy PPO (38,800 vs. ~122 steps/s), though [step definitions and workloads differ](catanatron/catanatron/jax_rl/PERFORMANCE.md).
 
 ### Enhanced Web UI (`ui/`) — **Complete Rewrite (new_interface)**
 
@@ -80,10 +81,9 @@ This repository is a local fork of the original [catanatron](https://github.com/
 - **Playing**: An action dock for building, buying and trading with the bank; a dialog for choosing discards; bot speed control; a how-to-play guide with keyboard shortcuts
 - **Side panel**: Scoreboard (opponents' hands and hidden VPs stay secret), cards left in the bank, dice roll chart, live win odds with a chart by turn, and a game log that includes discards
 - **After a game**: Rematch, game stats, a new game, the replay, or back to the board
-- **Classic UI**: The previous interface is kept in `ui-backup/`, linked from the home page
 
-The web server also lists the trained agents (`/api/jax-agents`). SB3 PPO models dropped
-into a local `ppo_agents/` folder (gitignored) appear in the player menu too.
+The web server also lists the trained agents (`/api/jax-agents`). The local server lists SB3 PPO models placed
+in `ppo_agents/` (gitignored) through `/api/ppo-agents`.
 
 ### Gymnasium Environment Extensions (`catanatron/catanatron/gym/`)
 - New adapters and policies for RL training
@@ -95,19 +95,15 @@ into a local `ppo_agents/` folder (gitignored) appear in the player menu too.
 - PPO and PSRO pipelines with no PyTorch or Stable-Baselines3 dependency, trained on a GPU through WSL2
 - `JAX` player code to use a trained agent in the engine: `catanatron-play --players=JAX:agents/psro-hard,F`
 - Engine tournaments with paired confidence intervals (`python -m catanatron.jax_rl.tournament`)
+- Skill learning: one network that plays several styles (expand, cities, roads, army, dev cards, ports), usable as PSRO population members (`ppo.py --skills`, `psro.py --seed-skills`)
+- Ready-made training plans that train on the GPU, then measure in the engine (`python -m catanatron.jax_rl.recipes list`)
 - Results: the best 1v1 agent beats `ValueFunctionPlayer` (`F`) 74.6% of the time. The 4-player PSRO agent wins 59.5% at a table with three `F` bots, and 42.3% against three JSettlers robots, where an equal player would win 25%
-- This is the recommended way to train; see its [README](catanatron/catanatron/jax_rl/README.md), [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md), [IMPROVING.md](catanatron/catanatron/jax_rl/IMPROVING.md) and [PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md)
+- This is the recommended way to train; see its [README](catanatron/catanatron/jax_rl/README.md), [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md), [IMPROVING.md](catanatron/catanatron/jax_rl/IMPROVING.md), [PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md) and [PSRO_AND_SKILLS.md](catanatron/catanatron/jax_rl/PSRO_AND_SKILLS.md)
 
 ### Benchmarking Against Published Agents (`catanatron/catanatron/sota/`)
 - `HM` player: the LLM-evolved HexMachina players from "Agents of Change" (arXiv:2506.04651), usable anywhere a player code is (`catanatron-play --players=HM,AB`)
 - `catanatron-jsettlers`: plays any catanatron player against the JSettlers2 robots on a real JSettlers server
 - See its [README](catanatron/catanatron/sota/README.md)
-
-### Legacy Training Scripts (`examples/`, PyTorch + SB3)
-- `train_ppo_selfplay.py` - Self-play PPO training
-- `train_ppo_custom.py` - Custom reward PPO training
-- `train_ppo_pure.py` - Pure PPO baseline
-- `universal_runner.py` - Unified training runner
 
 ### Game Rules
 - Six rules corrected to match the official rules; see [Rule Changes in This Fork](#rule-changes-in-this-fork)
@@ -178,7 +174,7 @@ Watch, inspect, and play games against Catanatron via the web UI.
 ### Installation
 
 1. Ensure you have Docker installed (https://docs.docker.com/engine/install/)
-2. Run the `docker-compose.yaml` in the root folder of the repo:
+2. Run the `docker-compose.yml` in the root folder of the repo:
 
    ```bash
    docker compose up
@@ -186,8 +182,7 @@ Watch, inspect, and play games against Catanatron via the web UI.
 
 3. Visit http://localhost:4000 in your browser!
 
-The new UI opens by default. To use the previous one, pick **Classic** at the top
-of the home page or go to http://localhost:4001. Its code is in `ui-backup/`.
+See the [user guide](docs/guide/SUMMARY.md) for examples and the [UI README](ui/README.md) for frontend development.
 
 ### Public site
 

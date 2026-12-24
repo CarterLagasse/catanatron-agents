@@ -103,6 +103,9 @@ class State(NamedTuple):
     # Outcome
     winner: jnp.ndarray  # -1 or seat
     done: jnp.ndarray
+    # [P] skill id per seat (see skills.py), or None when the env has no skills.
+    # None leaves the pytree, and so every existing caller, unchanged.
+    skill: jnp.ndarray = None
 
 
 class Chance(NamedTuple):
@@ -130,8 +133,13 @@ class CatanEnv:
         turns_limit=1000,
         max_plies=6000,
         shaping_vp=0.0,
+        skills=None,
     ):
+        """skills: a skills.SkillSet. Each seat then gets a random skill at reset,
+        sees it in its observation, and earns that skill's style bonus."""
         self.topo = topo = get_topology(map_type, num_players)
+        self.skills = skills
+        self.num_skills = len(skills) if skills is not None else 0
         self.map_type = map_type
         self.num_players = num_players
         self.vps_to_win = vps_to_win
@@ -170,6 +178,12 @@ class CatanEnv:
     # ===== Reset
     def reset(self, key):
         topo = self.topo
+        skill = None
+        if self.num_skills:
+            key, k_skill = jax.random.split(key)
+            skill = jax.random.randint(
+                k_skill, (self.num_players,), 0, self.num_skills, jnp.int32
+            )
         k_tiles, k_ports, k_deck = jax.random.split(key, 3)
         if topo.fixed_tile_resource is not None:
             tile_resource = jnp.asarray(topo.fixed_tile_resource)
@@ -233,6 +247,7 @@ class CatanEnv:
             road_eval_seat=scalar0,
             winner=jnp.full((), -1, jnp.int32),
             done=jnp.zeros((), bool),
+            skill=skill,
         )
 
     # ===== Board queries
@@ -861,10 +876,15 @@ class CatanEnv:
 
     def potentials(self, s):
         """[P] potentials for optional potential-based reward shaping: each seat's
-        VP lead over the average opponent. They sum to zero."""
+        VP lead over the average opponent, which sum to zero, plus with skills
+        each seat's style bonus, which doesn't."""
         vp = s.vp_actual.astype(jnp.float32)
         others = (vp.sum() - vp) / (self.num_players - 1)
-        return self.shaping_vp * (vp - others)
+        potentials = self.shaping_vp * (vp - others)
+        if self.num_skills:
+            # Each seat's style bonus for its own skill (skills.SkillSet).
+            potentials = potentials + self.skills.potentials(self, s)
+        return potentials
 
     def potential(self, s):
         """Seat 0's potential."""
@@ -909,13 +929,16 @@ class CatanEnv:
             rewards=terminal + (after - before),
         )
 
-        fresh = self.batch_reset(k_reset, batch)
-
         def pick(new, old):
             shape = (batch,) + (1,) * (old.ndim - 1)
             return jnp.where(played.done.reshape(shape), new, old)
 
-        return jax.tree_util.tree_map(pick, fresh, played), info
+        # Keep the same per-game random keys when any board needs replacing.
+        def restart(_):
+            fresh = self.batch_reset(k_reset, batch)
+            return jax.tree_util.tree_map(pick, fresh, played)
+
+        return jax.lax.cond(jnp.any(played.done), restart, lambda _: played, None), info
 
 
 def pack_states(states):

@@ -33,7 +33,8 @@ class GraphPolicy:
     def __init__(self, env, hidden=64, rounds=3):
         self.topo = topo = env.topo
         self.num_players = env.num_players
-        self.feature_sizes = feature_sizes(env.num_players)
+        self.num_skills = env.num_skills
+        self.feature_sizes = feature_sizes(env.num_players, env.num_skills)
         self.hidden = hidden
         self.rounds = rounds
         self.num_actions = topo.num_actions
@@ -141,31 +142,66 @@ class GraphPolicy:
         return logits, value
 
 
-def adapt_params(params, num_players):
-    """Widens 1v1 parameters to play `num_players`, as a warm start.
+def players_of(params):
+    """How many players a network was built for: its robber head has one output
+    for not stealing plus one per opponent."""
+    return int(np.shape(params["head_tile"]["w"])[1])
 
-    New inputs get zero weights, so the adapted network first plays as the 1v1 one
-    would with every opponent folded into "the opponent". Each extra robber victim
-    starts from the 1v1 steal logit.
+
+def skills_of(params):
+    """How many skill inputs a network has (see skills.py)."""
+    rows = int(np.shape(params["embed_global"]["w"])[0])
+    return rows - feature_sizes(players_of(params))[3]
+
+
+def adapt_params(params, num_players, num_skills=0):
+    """Widens parameters to play `num_players` and/or take `num_skills` skill
+    inputs, as a warm start.
+
+    New inputs get zero weights, so the adapted network first plays as the original
+    would: with every opponent folded into "the opponent" when widened from 1v1, and
+    ignoring its skill when skills are added. Each extra robber victim starts from
+    the 1v1 steal logit.
     """
-    if num_players == 2:
+    trained_players, trained_skills = players_of(params), skills_of(params)
+    if trained_players == num_players and trained_skills == num_skills:
         return params
-    sizes = dict(zip(("node", "edge", "tile", "global"), feature_sizes(num_players)))
+    if trained_players not in (2, num_players):
+        raise ValueError(
+            f"only 1v1 networks can be widened, not {trained_players}-player ones"
+        )
+    if trained_skills not in (0, num_skills):
+        raise ValueError(
+            f"network has {trained_skills} skills; it can't be given {num_skills}"
+        )
+    sizes = dict(
+        zip(("node", "edge", "tile", "global"), feature_sizes(num_players, num_skills))
+    )
     params = dict(params)
     for name, size in sizes.items():
         layer = dict(params[f"embed_{name}"])
         weight = np.asarray(layer["w"])
-        assert weight.shape[0] <= size, "parameters already have more inputs"
-        padding = np.zeros((size - weight.shape[0], weight.shape[1]), weight.dtype)
-        layer["w"] = np.concatenate([weight, padding])
+        width = weight.shape[1]
+        # The skill one-hot ends the global features, after any multiplayer ones.
+        skills_here = num_skills if name == "global" else 0
+        kept = trained_skills if name == "global" else 0
+        base = weight[: weight.shape[0] - kept]
+        skill_rows = (
+            weight[weight.shape[0] - kept :]
+            if kept
+            else np.zeros((skills_here, width), weight.dtype)
+        )
+        assert base.shape[0] <= size - skills_here, "parameters have more inputs"
+        padding = np.zeros((size - skills_here - base.shape[0], width), weight.dtype)
+        layer["w"] = np.concatenate([base, padding, skill_rows])
         params[f"embed_{name}"] = layer
-    head = dict(params["head_tile"])
-    weight, bias = np.asarray(head["w"]), np.asarray(head["b"])
-    assert weight.shape[1] == 2, "robber head is not from a 1v1 network"
-    extra = num_players - 2
-    head["w"] = np.concatenate([weight, np.repeat(weight[:, 1:], extra, axis=1)], 1)
-    head["b"] = np.concatenate([bias, np.repeat(bias[1:], extra)])
-    params["head_tile"] = head
+    if trained_players != num_players:
+        head = dict(params["head_tile"])
+        weight, bias = np.asarray(head["w"]), np.asarray(head["b"])
+        extra = num_players - 2
+        head["w"] = np.concatenate([weight, np.repeat(weight[:, 1:], extra, axis=1)], 1)
+        head["b"] = np.concatenate([bias, np.repeat(bias[1:], extra)])
+        params["head_tile"] = head
     return params
 
 

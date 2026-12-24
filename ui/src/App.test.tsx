@@ -10,5 +10,4 @@ test('renders opponent choice and settings on the home page', () => {
   expect(getByText(/Seats/i)).toBeInTheDocument();
   expect(getAllByRole('button', { name: /Catanatron/i }).length).toBeGreaterThan(0);
   expect(getByRole('button', { name: /^Play/i })).toBeInTheDocument();
-  expect(getByRole('link', { name: 'Classic' }).getAttribute('href')).toMatch(/:4001$/);
 });

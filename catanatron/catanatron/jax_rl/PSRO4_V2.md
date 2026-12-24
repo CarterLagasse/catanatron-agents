@@ -70,7 +70,8 @@ Loading `runs/gpu/psro4_v2` as a player uses that mix.
 - **To get a stronger agent, change the training, not the round count.** Each round
   mostly continues training the previous agent. A larger budget per round, a bigger
   network or more varied opponents in the population, such as AlphaBeta or the v1
-  agent, are more likely to help than more rounds.
+  agent, are more likely to help than more rounds. [PSRO_AND_SKILLS.md](PSRO_AND_SKILLS.md)
+  follows this up, with recipes for each option.
 - **Outside the simulator, v2 is as strong as v1, not stronger.** Both were tested
   under the corrected rules. The differences are paired over the same seeds; neither
   rules out zero.

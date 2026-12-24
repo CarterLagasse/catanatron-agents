@@ -5,6 +5,7 @@ import jax.numpy as jnp
 
 from catanatron.jax_rl.bots import SCRIPTED_NAMES, scripted_logits
 from catanatron.jax_rl.obs import encode_current
+from catanatron.jax_rl.skills import SKILL_RANDOM, assign
 
 
 def network_policy(policy, params, greedy=False):
@@ -50,17 +51,22 @@ class Arena:
             return jax.random.bernoulli(key, 0.5, shape).astype(jnp.int32)
         return jax.random.randint(key, shape, 0, self.env.num_players)
 
-    def _play(self, key, act_a, act_b):
+    def _play(self, key, act_a, act_b, skill_a=SKILL_RANDOM, skill_b=SKILL_RANDOM):
         """Policy A takes a random seat in each game and B plays every other seat.
-        Returns counters from A's side."""
+        Returns counters from A's side. With skills, A's seat plays skill_a and the
+        others skill_b; SKILL_RANDOM keeps the skills drawn at reset."""
         env = self.env
         k_reset, k_seat, k_loop = jax.random.split(key, 3)
         states = env.batch_reset(k_reset, self.num_envs)
         seat_a = self._random_seats(k_seat, (self.num_envs,))
+        seats = jnp.arange(env.num_players)[None, :]
 
         def tick(carry, key):
             states, seat_a = carry
             k_a, k_b, k_step, k_seat = jax.random.split(key, 4)
+            if env.num_skills:
+                wanted = jnp.where(seats == seat_a[:, None], skill_a, skill_b)
+                states = assign(states, wanted)
             masks = jax.vmap(env.legal_mask)(states)
             actions = jnp.where(
                 states.current == seat_a,
@@ -81,23 +87,30 @@ class Arena:
         )
         return counts.sum(axis=0)
 
-    def _match_network(self, key, params_a, params_b):
+    def _match_network(self, key, params_a, params_b, skill_a, skill_b):
         return self._play(
             key,
             network_policy(self.policy, params_a),
             network_policy(self.policy, params_b),
+            skill_a,
+            skill_b,
         )
 
-    def _match_scripted(self, key, params, kind, greedy=False):
+    def _match_scripted(self, key, params, kind, skill, greedy=False):
         return self._play(
             key,
             network_policy(self.policy, params, greedy=greedy),
             scripted_policy(kind),
+            skill,
         )
 
-    def _match_scripted_first(self, key, kind, params):
+    def _match_scripted_first(self, key, kind, params, skill):
         return self._play(
-            key, scripted_policy(kind), network_policy(self.policy, params)
+            key,
+            scripted_policy(kind),
+            network_policy(self.policy, params),
+            SKILL_RANDOM,
+            skill,
         )
 
     def _summary(self, counts):
@@ -114,14 +127,24 @@ class Arena:
             "payoff": (wins - loss * losses) / games if games else 0.0,
         }
 
-    def against_scripted(self, key, params, name, greedy=False):
+    # skill arguments only matter for skill networks; see skills.py.
+    def against_scripted(self, key, params, name, greedy=False, skill=SKILL_RANDOM):
         kind = jnp.asarray(SCRIPTED_NAMES[name], jnp.int32)
-        return self._summary(self._vs_scripted(key, params, kind, greedy=greedy))
+        skill = jnp.asarray(skill, jnp.int32)
+        return self._summary(self._vs_scripted(key, params, kind, skill, greedy=greedy))
 
-    def against_network(self, key, params_a, params_b):
-        return self._summary(self._vs_network(key, params_a, params_b))
+    def against_network(
+        self, key, params_a, params_b, skill_a=SKILL_RANDOM, skill_b=SKILL_RANDOM
+    ):
+        skill_a, skill_b = jnp.asarray(skill_a, jnp.int32), jnp.asarray(
+            skill_b, jnp.int32
+        )
+        return self._summary(
+            self._vs_network(key, params_a, params_b, skill_a, skill_b)
+        )
 
-    def scripted_against(self, key, name, params):
+    def scripted_against(self, key, name, params, skill=SKILL_RANDOM):
         """The scripted bot in one seat, the network in every other seat."""
         kind = jnp.asarray(SCRIPTED_NAMES[name], jnp.int32)
-        return self._summary(self._scripted_vs(key, kind, params))
+        skill = jnp.asarray(skill, jnp.int32)
+        return self._summary(self._scripted_vs(key, kind, params, skill))

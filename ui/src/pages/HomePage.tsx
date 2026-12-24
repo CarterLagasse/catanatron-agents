@@ -5,7 +5,6 @@ import { Alert, Button, Checkbox, MenuItem, Select, Slider, Tooltip } from "@mui
 import HelpOutlineRoundedIcon from "@mui/icons-material/HelpOutlineRounded";
 import { useSnackbar } from "notistack";
 
-import { CLASSIC_UI_URL } from "../configuration";
 
 import {
   createGame,
@@ -167,12 +166,6 @@ export default function HomePage() {
             <h1>Catanatron</h1>
             <p>Play Catan against agents trained by self-play.</p>
           </div>
-          {CLASSIC_UI_URL && (
-            <nav className="ui-switch" aria-label="Choose interface">
-              <span aria-current="page">New</span>
-              <a href={CLASSIC_UI_URL}>Classic</a>
-            </nav>
-          )}
         </header>
 
         {serverDown && (

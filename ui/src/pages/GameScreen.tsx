@@ -9,7 +9,6 @@ import GameOverDialog from "../components/GameOverDialog";
 import GameStatsDialog from "../components/GameStatsDialog";
 import SidePanel from "../components/SidePanel";
 import TopBar, { type BotSpeed } from "../components/TopBar";
-import { CLASSIC_UI_URL } from "../configuration";
 import { store } from "../store";
 import type { Color, GameState } from "../utils/api.types";
 import { type StateIndex, getState, postAction } from "../utils/apiClient";
@@ -174,7 +173,6 @@ export default function GameScreen({ replayMode }: { replayMode: boolean }) {
           saveSetting("revealHidden", value ? "yes" : "no");
         }}
         replayHref={`/replays/${gameId}`}
-        classicHref={CLASSIC_UI_URL ? `${CLASSIC_UI_URL}/games/${gameId}` : undefined}
         onOpenPanel={() => setPanelOpen(true)}
       />
       <div className="game-body">

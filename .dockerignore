@@ -1,7 +1,8 @@
 data
 ui/node_modules
 ui/dist
-ui-backup
+db-data
+ppo_agents
 runs
 logs
 assets

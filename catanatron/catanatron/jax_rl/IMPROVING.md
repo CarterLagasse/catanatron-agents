@@ -324,7 +324,10 @@ python -m catanatron.jax_rl.tournament --run-dir runs/eval_myidea --seed 300000 
 
 ## What to try next
 
-These are ranked by what they'd tell us for their cost.
+These are ranked by what they'd tell us for their cost. For PSRO specifically,
+[PSRO_AND_SKILLS.md](PSRO_AND_SKILLS.md) has a newer analysis and ready-made recipes
+(`python -m catanatron.jax_rl.recipes list`). Those cover the 4-player versions of
+items 2, 4 and 8.
 
 ### 1. Pick checkpoints in the engine
 
@@ -398,9 +401,10 @@ These are ranked by what they'd tell us for their cost.
 
 - **Why:** no opponent has been trained specifically to beat the final agents, so how
   exploitable they are is unknown.
-- **How:** train a fresh response against frozen PSRO Hard alone, using PSRO's
-  `train_response` with a one-member population. This needs a small script. A large win
-  rate in the engine would show a weakness and give a new member for the next run.
+- **How:** train a fresh response against frozen PSRO Hard alone: run `psro.py` with
+  `--init-from` the agent, `--scripted-population ""`, `--self-fraction 0` and
+  `--iterations 1`. The `exploit-v2` recipe does this for the 4-player agent. A large
+  win rate in the engine would show a weakness and give a new member for the next run.
 
 ## Pitfalls
 

@@ -58,7 +58,7 @@ class PpoPlayer(Player):
 
     Args:
         color: Color enum
-        model_path: path to .zip saved via MaskablePPO.save() (train_ppo_custom.py:177)
+        model_path: path to .zip saved via MaskablePPO.save()
         representation: "vector" or "mixed" (must match training config)
         map_type: "BASE", "MINI", "TOURNAMENT" (must match training)
         deterministic: if True uses argmax, else samples
@@ -120,7 +120,7 @@ class PpoPlayer(Player):
         if not os.path.isfile(self.model_path) and not os.path.isfile(alt):
             msg = (
                 f"[PpoPlayer] Model not found at '{self.model_path}' (also tried '{alt}'). "
-                f"Train first: python examples/train_ppo_custom.py --num-games 1000 --save-path {self.model_path.replace('.zip','')}"
+                "Provide the path to a saved MaskablePPO model."
             )
             if verbose:
                 print(msg)

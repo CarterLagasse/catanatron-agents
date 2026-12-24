@@ -12,6 +12,10 @@ Each game belongs to a group:
 
 Train:
     python -m catanatron.jax_rl.ppo --run-dir runs/ppo --timesteps 50000000
+
+With --skills, one network learns several styles at once: every seat of every game
+draws a skill, sees it as an input and earns its style bonus (see skills.py):
+    python -m catanatron.jax_rl.ppo --run-dir runs/skills --skills balanced,roads,cities
 """
 
 import argparse
@@ -33,6 +37,13 @@ from catanatron.jax_rl.env import CatanEnv, pack_states, unpack_states
 from catanatron.jax_rl.evaluate import Arena
 from catanatron.jax_rl.network import GraphPolicy, adapt_params, masked_log_probs
 from catanatron.jax_rl.obs import encode, encode_current
+from catanatron.jax_rl.skills import (
+    DEFAULT_STYLE_SCALE,
+    SKILL_RANDOM,
+    SkillSet,
+    assign,
+    parse_skills,
+)
 
 # opponent_code values for one game
 OPPONENT_SELF, OPPONENT_POOL = -1, 3  # scripted kinds use bots.RANDOM..HEURISTIC
@@ -53,6 +64,9 @@ class PPOConfig:
     # PPO
     learning_rate: float = 1e-3
     final_learning_rate: float = 1e-4
+    # Restart the learning-rate decay this many times over the run. PSRO restarts
+    # it every response, which may be part of why it beat PPO at equal steps.
+    lr_cycles: int = 1
     gamma: float = 0.997  # per own decision
     gae_lambda: float = 0.95
     clip_range: float = 0.2
@@ -66,6 +80,10 @@ class PPOConfig:
     num_minibatches: int = 32
     # VP-difference shaping per point, on top of +1/-1 for the result
     shaping_vp: float = 0.05
+    # Skill-conditioned training (skills.py): skill names, and the style bonus a
+    # seat earns for playing its skill's style. Empty trains one plain policy.
+    skills: tuple = ()
+    style_scale: float = DEFAULT_STYLE_SCALE
     # Network. Width drives speed: cost grows with hidden^2.
     hidden: int = 48
     rounds: int = 3
@@ -123,12 +141,21 @@ class Trainer:
     """Compiled training step for one configuration."""
 
     def __init__(self, config):
+        if config.pool_fraction > 0 and config.pool_segments <= 0:
+            raise ValueError("A nonempty opponent pool needs positive pool_segments")
+        if min(config.pool_fraction, config.scripted_fraction, config.num_self) < 0:
+            raise ValueError("Opponent groups must fit within num_envs after rounding")
+        if min(config.num_envs, config.rollout_ticks, config.num_minibatches) <= 0:
+            raise ValueError("num_envs, rollout_ticks and num_minibatches must be positive")
         self.config = config
         self.env = CatanEnv(
             config.map_type,
             vps_to_win=config.vps_to_win,
             num_players=config.num_players,
             shaping_vp=config.shaping_vp,
+            skills=(
+                SkillSet(config.skills, config.style_scale) if config.skills else None
+            ),
         )
         self.policy = GraphPolicy(self.env, config.hidden, config.rounds)
 
@@ -139,12 +166,14 @@ class Trainer:
             * 0.98
         )
         self.minibatch_size = num_train // config.num_minibatches
+        if not self.minibatch_size:
+            raise ValueError("Too few learner samples for num_minibatches")
         self.num_train = self.minibatch_size * config.num_minibatches
 
         iterations = max(self.iterations, 1)
         updates = iterations * config.update_epochs * config.num_minibatches
-        self.schedule = optax.linear_schedule(
-            config.learning_rate, config.final_learning_rate, updates
+        self.schedule = _restarting_schedule(
+            config.learning_rate, config.final_learning_rate, updates, config.lr_cycles
         )
         self.optimizer = optax.chain(
             optax.clip_by_global_norm(config.max_grad_norm),
@@ -191,8 +220,36 @@ class Trainer:
             ]
         )
 
+    # ===== Skills
+    def skill_plan(self, learner_skill=SKILL_RANDOM, segment_skills=None):
+        """[2, B]: the learner's skill, and its opponents' skill, in each game.
+
+        SKILL_RANDOM keeps the skill every seat drew when its game started, which is
+        how a skill network trains all its skills at once. PSRO instead fixes the
+        response's skill and gives each pool segment the skill of the member it
+        plays. Self-play games give every seat the learner's skill.
+        """
+        c = self.config
+        learner = jnp.full(c.num_envs, learner_skill, jnp.int32)
+        opponent = jnp.full(c.num_envs, SKILL_RANDOM, jnp.int32)
+        if segment_skills is not None and c.num_pool > 0:
+            per_segment = c.num_pool // c.pool_segments
+            skills = jnp.repeat(jnp.asarray(segment_skills, jnp.int32), per_segment)
+            opponent = opponent.at[c.num_self : c.num_self + c.num_pool].set(skills)
+        return jnp.stack([learner, opponent])
+
+    def _assign_skills(self, states, learner_seat, is_self, skill_plan):
+        if not self.env.num_skills:
+            return states
+        seats = jnp.arange(self.config.num_players)[None, :]
+        mine = is_self[:, None] | (seats == learner_seat[:, None])
+        wanted = jnp.where(mine, skill_plan[0][:, None], skill_plan[1][:, None])
+        return assign(states, wanted)
+
     # ===== Rollout
-    def _rollout(self, params, carry, opponent_codes, pool_params, pool_kinds, key):
+    def _rollout(
+        self, params, carry, opponent_codes, pool_params, pool_kinds, key, skill_plan
+    ):
         c = self.config
         env = self.env
         policy = self.policy
@@ -232,7 +289,10 @@ class Trainer:
 
         def tick(carry, key):
             k_learner, k_bot, k_pool, k_env, k_seats = jax.random.split(key, 5)
-            states = carry.states
+            # Games that just restarted drew random skills; apply the plan first.
+            states = self._assign_skills(
+                carry.states, carry.learner_seat, is_self, skill_plan
+            )
             masks = mask_fn(states)
             obs = obs_fn(states)
             logits, values = apply_fn(params, obs)
@@ -295,7 +355,10 @@ class Trainer:
                 lambda seat: policy.apply(params, encode(env, state, seat))[1]
             )(jnp.arange(c.num_players))
 
-        last_values = jax.vmap(seat_values)(carry.states)
+        final_states = self._assign_skills(
+            carry.states, carry.learner_seat, is_self, skill_plan
+        )
+        last_values = jax.vmap(seat_values)(final_states)
         return carry, transitions, last_values, metrics
 
     # ===== GAE
@@ -358,7 +421,8 @@ class Trainer:
         adv_std = jnp.sqrt((((adv - adv_mean) ** 2) * weight).sum() / norm) + 1e-8
         adv = (adv - adv_mean) / adv_std
 
-        ratio = jnp.exp(new_log_prob - batch["log_prob"])
+        log_ratio = new_log_prob - batch["log_prob"]
+        ratio = jnp.exp(log_ratio)
         unclipped = adv * ratio
         clipped = adv * jnp.clip(ratio, 1 - c.clip_range, 1 + c.clip_range)
         policy_loss = -(jnp.minimum(unclipped, clipped) * weight).sum() / norm
@@ -376,7 +440,7 @@ class Trainer:
         mean_entropy = (entropy * weight).sum() / norm
 
         loss = policy_loss + c.value_coef * value_loss - entropy_coef * mean_entropy
-        approx_kl = ((ratio - 1.0 - jnp.log(ratio)) * weight).sum() / norm
+        approx_kl = ((ratio - 1.0 - log_ratio) * weight).sum() / norm
         return loss, (policy_loss, value_loss, mean_entropy, approx_kl)
 
     def _update(
@@ -457,11 +521,18 @@ class Trainer:
         pool_kinds,
         progress,
         key,
+        skill_plan,
     ):
         c = self.config
         k_rollout, k_update = jax.random.split(key)
         carry, transitions, last_values, rollout_metrics = self._rollout(
-            params, carry, opponent_codes, pool_params, pool_kinds, k_rollout
+            params,
+            carry,
+            opponent_codes,
+            pool_params,
+            pool_kinds,
+            k_rollout,
+            skill_plan,
         )
         advantages, returns = self.compute_gae(transitions, last_values)
         entropy_coef = c.entropy_coef + progress * (
@@ -502,7 +573,12 @@ class Trainer:
         pool_kinds,
         progress,
         key,
+        skill_plan=None,
     ):
+        """skill_plan: see skill_plan(); the default keeps every seat's random
+        skill. It is ignored without skills."""
+        if skill_plan is None:
+            skill_plan = self.skill_plan()
         return self.iteration_fn(
             params,
             opt_state,
@@ -512,6 +588,7 @@ class Trainer:
             pool_kinds,
             jnp.asarray(progress, jnp.float32),
             key,
+            skill_plan,
         )
 
     def stack_segments(self, members, pool_key_params):
@@ -524,6 +601,17 @@ class Trainer:
         trees = [pool_key_params if m[1] is None else m[1] for m in members]
         stacked = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *trees)
         return stacked, kinds
+
+
+def _restarting_schedule(start, end, updates, cycles=1):
+    """Linear decay from start to end, restarted `cycles` times over `updates`."""
+    if cycles <= 1:
+        return optax.linear_schedule(start, end, updates)
+    length = max(updates // cycles, 1)
+    return optax.join_schedules(
+        [optax.linear_schedule(start, end, length) for _ in range(cycles)],
+        [length * (k + 1) for k in range(cycles - 1)],
+    )
 
 
 def _weighted_var(x, weight, norm):
@@ -555,18 +643,22 @@ def sample_pool(trainer, pool, params, rng):
     return trainer.stack_segments(members, params)
 
 
-def load_init_params(path, num_players):
-    """Loads a warm start, widening a 1v1 checkpoint for more players."""
+def load_init_params(path, num_players, skills=()):
+    """Loads a warm start, widening a 1v1 checkpoint for more players and adding
+    zero-weight skill inputs to a checkpoint without skills."""
     params, meta = checkpoint.load_params(path)
     trained_for = meta.get("num_players", 2)
-    if trained_for == num_players:
-        return params
-    if trained_for != 2:
+    if trained_for not in (2, num_players):
         raise ValueError(
             f"{path} plays {trained_for}-player games; only 1v1 checkpoints can be "
             f"widened to {num_players} players"
         )
-    return adapt_params(params, num_players)
+    trained_skills = tuple(meta.get("skills", ()))
+    if trained_skills and trained_skills != tuple(skills):
+        raise ValueError(
+            f"{path} was trained with skills {trained_skills}, not {tuple(skills)}"
+        )
+    return adapt_params(params, num_players, len(skills))
 
 
 def _save_resume_state(run_dir, **state):
@@ -704,32 +796,13 @@ def train(config, run_dir, log=print, init_params=None, resume=False):
                     result = arena.against_scripted(k_match, params, name)
                     score[name] = result
                     row[f"eval_{name}_win"] = result["win_rate"]
-                checkpoint.save_params(
-                    run_dir / "latest.npz",
-                    params,
-                    config.hidden,
-                    config.rounds,
-                    config.map_type,
-                    config.num_players,
-                )
-                checkpoint.save_params(
-                    run_dir / "snapshots" / f"it_{iteration:05d}.npz",
-                    params,
-                    config.hidden,
-                    config.rounds,
-                    config.map_type,
-                    config.num_players,
+                save_checkpoint(run_dir / "latest.npz", params, config)
+                save_checkpoint(
+                    run_dir / "snapshots" / f"it_{iteration:05d}.npz", params, config
                 )
                 if score["heuristic"]["win_rate"] >= best_score:
                     best_score = score["heuristic"]["win_rate"]
-                    checkpoint.save_params(
-                        run_dir / "best.npz",
-                        params,
-                        config.hidden,
-                        config.rounds,
-                        config.map_type,
-                        config.num_players,
-                    )
+                    save_checkpoint(run_dir / "best.npz", params, config)
 
             # The row goes first so saved state never gets ahead of the metrics file.
             metrics_file.write(json.dumps(row) + "\n")
@@ -749,15 +822,21 @@ def train(config, run_dir, log=print, init_params=None, resume=False):
             if should_eval or iteration % 5 == 0 or iteration == 1:
                 log(_format_row(row))
 
+    save_checkpoint(run_dir / "latest.npz", params, config)
+    return params
+
+
+def save_checkpoint(path, params, config):
+    """Saves params with the metadata needed to load them for config's game."""
     checkpoint.save_params(
-        run_dir / "latest.npz",
+        path,
         params,
         config.hidden,
         config.rounds,
         config.map_type,
         config.num_players,
+        config.skills,
     )
-    return params
 
 
 def _rate(row, name):
@@ -788,7 +867,7 @@ def _format_row(row):
     return " | ".join(parts)
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--run-dir", default="runs/ppo")
     parser.add_argument(
@@ -807,6 +886,12 @@ def main():
     parser.add_argument("--hidden", type=int, default=PPOConfig.hidden)
     parser.add_argument("--rounds", type=int, default=PPOConfig.rounds)
     parser.add_argument("--learning-rate", type=float, default=PPOConfig.learning_rate)
+    parser.add_argument(
+        "--lr-cycles",
+        type=int,
+        default=PPOConfig.lr_cycles,
+        help="restart the learning-rate decay this many times, as PSRO does per response",
+    )
     parser.add_argument("--update-epochs", type=int, default=PPOConfig.update_epochs)
     parser.add_argument("--entropy-coef", type=float, default=PPOConfig.entropy_coef)
     parser.add_argument("--shaping-vp", type=float, default=PPOConfig.shaping_vp)
@@ -817,16 +902,32 @@ def main():
     parser.add_argument("--eval-every", type=int, default=PPOConfig.eval_every)
     parser.add_argument("--eval-envs", type=int, default=PPOConfig.eval_envs)
     parser.add_argument(
+        "--skills",
+        default="",
+        help="train one skill-conditioned network: comma-separated names from "
+        "skills.SKILLS, e.g. balanced,expand,cities,roads,army,devcards,ports",
+    )
+    parser.add_argument(
+        "--style-scale",
+        type=float,
+        default=PPOConfig.style_scale,
+        help="style bonus for a skill's features over a game (a win is worth 1)",
+    )
+    parser.add_argument(
         "--init-from",
         default=None,
-        help="checkpoint to warm start from; a 1v1 one is widened for more players",
+        help="checkpoint to warm start from; a 1v1 one is widened for more players, "
+        "and one without skills gets zero-weight skill inputs",
     )
     parser.add_argument(
         "--resume", action="store_true", help="continue the run in --run-dir"
     )
     parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
+    return parser
 
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     config = PPOConfig(
         map_type=args.map_type,
         num_players=args.num_players,
@@ -837,6 +938,7 @@ def main():
         rounds=args.rounds,
         learning_rate=args.learning_rate,
         final_learning_rate=args.learning_rate / 10,
+        lr_cycles=args.lr_cycles,
         update_epochs=args.update_epochs,
         entropy_coef=args.entropy_coef,
         shaping_vp=args.shaping_vp,
@@ -844,11 +946,15 @@ def main():
         scripted_fraction=args.scripted_fraction,
         eval_every=args.eval_every,
         eval_envs=args.eval_envs,
+        skills=parse_skills(args.skills),
+        style_scale=args.style_scale,
         seed=args.seed,
     )
     init_params = None
     if args.init_from:
-        init_params = load_init_params(args.init_from, config.num_players)
+        init_params = load_init_params(
+            args.init_from, config.num_players, config.skills
+        )
     train(config, args.run_dir, init_params=init_params, resume=args.resume)
 
 

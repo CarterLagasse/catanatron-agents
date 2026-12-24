@@ -129,14 +129,6 @@ model.learn(total_timesteps=1_000_000)
 model.save("ppo_catan_custom")
 ```
 
-Or run the scripted example:
-
-```bash
-pip install catanatron[gym] sb3-contrib stable-baselines3 torch
-python examples/train_ppo_custom.py --representation vector --timesteps 100000
-python examples/train_ppo_custom.py --representation mixed --timesteps 500000 --n-envs 4
-```
-
 For pure PyTorch without SB3, see `catanatron/catanatron/gym/policies/pure_ppo.py:1`
 `PurePpoActorCritic` + `catanatron/gym/adapters.py:133` `CatanGymAdapter`:
 
@@ -149,8 +141,6 @@ policy = PurePpoActorCritic(adapter.observation_space, adapter.action_space.n)
 mask = adapter.action_mask()  # bool array for logits masking
 logits, value = policy.forward(obs, mask)  # invalid logits -> -1e8
 ```
-
-See `examples/train_ppo_custom.py:1` and `examples/train_ppo_pure.py:1` for full loops.
 
 ### Appendix
 

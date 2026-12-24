@@ -4,6 +4,7 @@ Used by parity tests and by JaxPlayer, so trained agents play real engine games.
 """
 
 import numpy as np
+import jax
 import jax.numpy as jnp
 
 from catanatron.game import TURNS_LIMIT
@@ -234,5 +235,6 @@ def state_from_game(game, topo, batch_dim=True):
         done=np.array(winning is not None or state.num_turns >= TURNS_LIMIT, bool),
     )
     if batch_dim:
-        out = State(*[jnp.asarray(x)[None] for x in out])
+        # tree_map skips the skill field, which is None for engine games.
+        out = jax.tree_util.tree_map(lambda x: jnp.asarray(x)[None], out)
     return out

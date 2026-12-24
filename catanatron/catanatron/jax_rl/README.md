@@ -13,7 +13,9 @@ not modelled, the same as in the gym environment. 1v1 is the default; see
 [More than two players](#more-than-two-players) for 3 and 4.
 
 [RESULTS.md](RESULTS.md) has measured agent strength and how to reproduce it.
-[IMPROVING.md](IMPROVING.md) has the training curves and what to try next. To play
+[IMPROVING.md](IMPROVING.md) has the training curves and what to try next.
+[PSRO_AND_SKILLS.md](PSRO_AND_SKILLS.md) analyses the PSRO runs and covers skill
+learning and the ready-made training recipes. To play
 against the agents, start the web server from the repository root in an environment
 with JAX, then pick a PSRO or PPO level as Player 2. They are listed only if their
 files exist under `runs/`.
@@ -26,11 +28,18 @@ python -m catanatron.jax_rl.ppo --run-dir runs/ppo --timesteps 50000000
 
 # PSRO: best responses against the Nash mixture of a growing population
 python -m catanatron.jax_rl.psro --run-dir runs/psro --iterations 12
+
+# Skills: one network, several styles (skills.py)
+python -m catanatron.jax_rl.ppo --run-dir runs/skills --skills balanced,cities,roads,army
+
+# Multi-stage plans: train on the GPU, then measure in the engine
+python -m catanatron.jax_rl.recipes list
 ```
 
 PPO writes `best.npz`, `latest.npz`, `snapshots/` and `metrics.jsonl`. PSRO writes one
 `br_XX.npz` per iteration and `population.json`, which holds the payoff matrix and
-the Nash mixture.
+the Nash mixture. `python -m catanatron.jax_rl.analyze_psro RUN_DIR` reports how a
+PSRO run converged.
 
 ## Evaluate in the real engine
 
@@ -109,11 +118,16 @@ engine and JSettlers results.
 | `bots.py` | Scripted opponents written in JAX |
 | `ppo.py` | Rollout, per-seat GAE, updates, league training loop |
 | `psro.py` | Meta-solver, payoff matrix, best-response loop |
+| `skills.py` | Skill-conditioned play: skill inputs, style bonuses, behaviour report |
+| `analyze_psro.py` | Convergence, meta-game structure and time split of a PSRO run |
+| `recipes.py` | Multi-stage training and evaluation plans |
 | `evaluate.py` | Fast JAX-vs-JAX matches |
 | `bridge.py`, `jax_player.py` | Run trained agents in the Python engine |
 | `tournament.py` | Large engine matches with a readable report |
 | `benchmark.py` | Measures simulation and training throughput |
 | `widen.py` | Turns a 1v1 agent into a 3- or 4-player one, as a baseline or warm start |
+
+See [Performance measurements](PERFORMANCE.md) for historical baselines, units and benchmark commands.
 
 ## Guarantees and how they are checked
 
@@ -125,6 +139,9 @@ engine and JSettlers results.
   conservation, and that observations do not leak the opponent's hidden cards.
 - `tests/jax_rl/test_training.py` checks GAE by hand-computed cases, action-head
   wiring, a real learning test, and the meta-solver on known games.
+- `tests/jax_rl/test_skills.py` checks that skills change nothing when off, that
+  adding skill inputs keeps a network's play, and that skill PPO and PSRO run end to
+  end.
 
 ## Performance notes
 

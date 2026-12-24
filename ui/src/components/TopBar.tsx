@@ -16,7 +16,6 @@ import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import LeaderboardIcon from "@mui/icons-material/Leaderboard";
 import SettingsIcon from "@mui/icons-material/Settings";
 import ReplayIcon from "@mui/icons-material/Replay";
-import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import CheckIcon from "@mui/icons-material/Check";
 
 import type { Status } from "../utils/gameLogic";
@@ -71,7 +70,6 @@ export default function TopBar({
   revealHidden,
   onRevealChange,
   replayHref,
-  classicHref,
   onOpenPanel,
   children,
 }: {
@@ -82,7 +80,6 @@ export default function TopBar({
   revealHidden?: boolean;
   onRevealChange?: (reveal: boolean) => void;
   replayHref?: string;
-  classicHref?: string;
   onOpenPanel: () => void;
   children?: ReactNode;
 }) {
@@ -148,14 +145,6 @@ export default function TopBar({
               <ReplayIcon fontSize="small" />
             </ListItemIcon>
             Replay this game
-          </MenuItem>
-        )}
-        {classicHref && (
-          <MenuItem component="a" href={classicHref}>
-            <ListItemIcon>
-              <SwapHorizIcon fontSize="small" />
-            </ListItemIcon>
-            Open in the classic UI
           </MenuItem>
         )}
       </Menu>

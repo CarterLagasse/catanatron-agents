@@ -146,7 +146,6 @@ runs/
 
 # Experiment tracking
 *.db
-catanatron_experimental/catanatron_experimental/optunatan.db
 
 # Package build artifacts
 *.egg-info/

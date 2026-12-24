@@ -56,6 +56,18 @@ def test_create_sample_speed(benchmark):
     assert len(sample) > 0
 
 
+def _benchmark_ticks(benchmark, players):
+    # A benchmark round must never continue a previous round's finished game.
+    def setup():
+        return (Game(players, seed=RANDOM_SEED),), {}
+
+    def play(game):
+        for _ in range(100):
+            game.play_tick()
+
+    benchmark.pedantic(play, setup=setup, rounds=5)
+
+
 # Benchmarking individual player speeds
 def test_simpleplayer_speed(benchmark):
     players = [
@@ -64,14 +76,7 @@ def test_simpleplayer_speed(benchmark):
         SimplePlayer(Color.WHITE),
         SimplePlayer(Color.ORANGE),
     ]
-    game = Game(players, seed=RANDOM_SEED)
-
-    def _play_game(game):
-        for _ in range(100):
-            game.play_tick()
-        return game
-
-    result = benchmark(_play_game, game)
+    _benchmark_ticks(benchmark, players)
 
 
 def test_weightedrandom_speed(benchmark):
@@ -81,14 +86,7 @@ def test_weightedrandom_speed(benchmark):
         RandomPlayer(Color.WHITE),
         WeightedRandomPlayer(Color.ORANGE),
     ]
-    game = Game(players, seed=RANDOM_SEED)
-
-    def _play_game(game):
-        for _ in range(100):
-            game.play_tick()
-        return game
-
-    result = benchmark(_play_game, game)
+    _benchmark_ticks(benchmark, players)
 
 
 def test_alphabeta_speed(benchmark):
@@ -98,14 +96,7 @@ def test_alphabeta_speed(benchmark):
         RandomPlayer(Color.WHITE),
         AlphaBetaPlayer(Color.ORANGE),
     ]
-    game = Game(players, seed=RANDOM_SEED)
-
-    def _play_game(game):
-        for _ in range(100):
-            game.play_tick()
-        return game
-
-    result = benchmark(_play_game, game)
+    _benchmark_ticks(benchmark, players)
 
 
 def test_same_turn_alphabeta_speed(benchmark):
@@ -115,11 +106,4 @@ def test_same_turn_alphabeta_speed(benchmark):
         RandomPlayer(Color.WHITE),
         SameTurnAlphaBetaPlayer(Color.ORANGE),
     ]
-    game = Game(players, seed=RANDOM_SEED)
-
-    def _play_game(game):
-        for _ in range(100):
-            game.play_tick()
-        return game
-
-    result = benchmark(_play_game, game)
+    _benchmark_ticks(benchmark, players)

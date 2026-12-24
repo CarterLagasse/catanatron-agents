@@ -29,7 +29,22 @@ def _timed(fn, repeats=5):
     return best
 
 
-def measure(num_envs, hidden, rounds, iterations=2, num_players=2):
+def simulate(env, states, key, ticks):
+    """Play uniformly random legal actions, including automatic restarts."""
+    def tick(states, key):
+        choice, chance = jax.random.split(key)
+        masks = jax.vmap(env.legal_mask)(states)
+        actions = jax.random.categorical(choice, jnp.where(masks, 0.0, -jnp.inf))
+        states, info = env.batch_step(chance, states, actions)
+        return states, info.done.sum()
+
+    states, counts = jax.lax.scan(tick, states, jax.random.split(key, ticks))
+    return states, counts.sum()
+
+
+def measure(num_envs, hidden, rounds, iterations=2, num_players=2, sim_ticks=1024):
+    if min(iterations, sim_ticks, num_envs) <= 0:
+        raise ValueError("iterations, sim_ticks and num_envs must be positive")
     env = CatanEnv("BASE", num_players=num_players)
     policy = GraphPolicy(env, hidden, rounds)
     key = jax.random.PRNGKey(0)
@@ -40,7 +55,7 @@ def measure(num_envs, hidden, rounds, iterations=2, num_players=2):
     obs = jax.vmap(lambda s: encode_current(env, s))(states)
     actions = jnp.argmax(masks, axis=1)
 
-    def loss(p):
+    def loss(p, obs):
         logits, values = jax.vmap(policy.apply, in_axes=(None, 0))(p, obs)
         return (logits**2).mean() + (values**2).mean()
 
@@ -55,8 +70,18 @@ def measure(num_envs, hidden, rounds, iterations=2, num_players=2):
         "mask_us": _timed(lambda: mask(states)) / num_envs * 1e6,
         "encode_us": _timed(lambda: encode(states)) / num_envs * 1e6,
         "forward_us": _timed(lambda: forward(params, obs)) / num_envs * 1e6,
-        "gradient_us": _timed(lambda: gradient(params)) / num_envs * 1e6,
+        "gradient_us": _timed(lambda: gradient(params, obs)) / num_envs * 1e6,
     }
+
+    play = jax.jit(lambda s, k: simulate(env, s, k, sim_ticks))
+    sim_key = jax.random.PRNGKey(1)
+    jax.block_until_ready(play(states, sim_key))
+    started = time.perf_counter()
+    _, games = jax.block_until_ready(play(states, sim_key))
+    elapsed = time.perf_counter() - started
+    results["simulation_ticks_per_s"] = num_envs * sim_ticks / elapsed
+    results["completed_games"] = int(games)
+    results["completed_games_per_s"] = int(games) / elapsed
 
     config = PPOConfig(
         num_players=num_players,
@@ -106,10 +131,13 @@ def main():
     parser.add_argument("--num-envs", type=int, default=PPOConfig.num_envs)
     parser.add_argument("--hidden", type=int, default=PPOConfig.hidden)
     parser.add_argument("--rounds", type=int, default=PPOConfig.rounds)
+    parser.add_argument("--sim-ticks", type=int, default=1024)
+    parser.add_argument("--iterations", type=int, default=2)
     parser.add_argument("--num-players", type=int, default=2, choices=[2, 3, 4])
     args = parser.parse_args()
     results = measure(
-        args.num_envs, args.hidden, args.rounds, num_players=args.num_players
+        args.num_envs, args.hidden, args.rounds, args.iterations,
+        args.num_players, args.sim_ticks
     )
     for name, value in results.items():
         print(

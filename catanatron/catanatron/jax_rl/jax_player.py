@@ -4,6 +4,8 @@ JaxPlayer works anywhere a Player does, including the CLI:
     catanatron-play --players=JAX:runs/ppo/best.npz,F --num=100
 A PSRO run directory plays its Nash mixture, drawing one member per game:
     catanatron-play --players=JAX:runs/psro,F --num=100
+A skill network (skills.py) plays the skill named after @:
+    catanatron-play --players=JAX:runs/skills/latest.npz@roads,F --num=100
 
 An agent trained for more players plays games of that size only:
     catanatron-play --players=JAX:runs/psro4,F,F,F --num=100
@@ -39,17 +41,35 @@ class _Model:
         from catanatron.jax_rl.env import CatanEnv
         from catanatron.jax_rl.network import GraphPolicy
         from catanatron.jax_rl.obs import encode_current
+        from catanatron.jax_rl.skills import SkillSet, skill_index
 
-        members, meta = _load_members(Path(path), checkpoint)
-        self.members = [params for _, params in members]
-        self.member_kinds = [kind for kind, _ in members]
+        file, _, chosen_skill = str(path).partition("@")
+        members, meta = _load_members(Path(file), checkpoint)
+        self.members = [params for _, params, _ in members]
+        self.member_kinds = [kind for kind, _, _ in members]
+        skill_names = tuple(meta.get("skills", ()))
+        if chosen_skill:
+            if not skill_names:
+                raise ValueError(
+                    f"{file} has no skills to choose {chosen_skill!r} from"
+                )
+            fixed = skill_index(skill_names, chosen_skill)
+            self.member_skills = [fixed] * len(members)
+        else:
+            self.member_skills = [skill for _, _, skill in members]
         self.weights = np.array(meta["weights"], np.float64)
         self.num_players = meta["num_players"]
-        self.env = env = CatanEnv(meta["map_type"], num_players=self.num_players)
+        self.env = env = CatanEnv(
+            meta["map_type"],
+            num_players=self.num_players,
+            skills=SkillSet(skill_names) if skill_names else None,
+        )
         self.codec = ActionCodec(env.topo)
         policy = GraphPolicy(env, meta["hidden"], meta["rounds"])
 
-        def network_logits(params, state):
+        def network_logits(params, state, skill):
+            if env.num_skills:
+                state = state._replace(skill=jnp.full(env.num_players, skill))
             return policy.apply(params, encode_current(env, state))[0]
 
         network = jax.jit(network_logits)
@@ -65,7 +85,8 @@ class _Model:
             state = jax.tree_util.tree_map(lambda x: x[0], batched)
             kind = self.member_kinds[active]
             if kind < 0:
-                result = network(self.members[active], state)
+                skill = jnp.asarray(self.member_skills[active], jnp.int32)
+                result = network(self.members[active], state, skill)
             else:
                 result = scripted(state, jnp.asarray(kind))
             return np.asarray(result, np.float64)
@@ -86,7 +107,9 @@ def _model(path):
 
 class JaxPlayer(Player):
     """Args:
-    path: .npz checkpoint, or a PSRO run directory
+    path: .npz checkpoint, or a PSRO run directory. For a skill network, add
+        @SKILL to play one skill, e.g. runs/skills/latest.npz@roads; without it
+        the network plays with no skill. A PSRO run plays each member's own skill.
     greedy: take the most likely action instead of sampling ("0"/"1" from the CLI)
     """
 
@@ -124,18 +147,21 @@ class JaxPlayer(Player):
 
 
 def _load_members(path, checkpoint):
-    """Returns ([(kind, params)], meta with weights)."""
+    """Returns ([(kind, params, skill)], meta with weights and skill names)."""
     if path.is_dir():
         data = json.loads((path / "population.json").read_text())
+        skills = data.get("skills", [-1] * len(data["names"]))
         members = []
         weights = []
-        for name, kind, weight in zip(data["names"], data["kinds"], data["strategy"]):
+        for name, kind, weight, skill in zip(
+            data["names"], data["kinds"], data["strategy"], skills
+        ):
             if weight <= 0:
                 continue
             params = None
             if kind < 0:
                 params = checkpoint.load_params(path / f"{name}.npz")[0]
-            members.append((kind, params))
+            members.append((kind, params, skill))
             weights.append(weight)
         total = sum(weights)
         return members, {
@@ -144,10 +170,11 @@ def _load_members(path, checkpoint):
             "rounds": data["rounds"],
             "map_type": data["map_type"],
             "num_players": data.get("num_players", 2),
+            "skills": data.get("skill_names", []),
         }
     params, meta = checkpoint.load_params(path)
     meta["weights"] = [1.0]
-    return [(-1, params)], meta
+    return [(-1, params, -1)], meta
 
 
 def _build_agent(spec, greedy):

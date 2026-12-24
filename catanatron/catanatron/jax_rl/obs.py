@@ -65,10 +65,11 @@ GLOBAL_FEATURES_PER_OPPONENT = 15
 GLOBAL_FEATURES_MULTIPLAYER = 2
 
 
-def feature_sizes(num_players=2):
-    """(node, edge, tile, global) feature counts for a number of players."""
+def feature_sizes(num_players=2, num_skills=0):
+    """(node, edge, tile, global) feature counts for a number of players. With
+    skills, a one-hot of the seat's skill ends the global features."""
     if num_players == 2:
-        return NODE_FEATURES, EDGE_FEATURES, TILE_FEATURES, GLOBAL_FEATURES
+        return NODE_FEATURES, EDGE_FEATURES, TILE_FEATURES, GLOBAL_FEATURES + num_skills
     opponents = num_players - 1
     return (
         NODE_FEATURES + NODE_FEATURES_PER_OPPONENT * opponents,
@@ -76,7 +77,8 @@ def feature_sizes(num_players=2):
         TILE_FEATURES + TILE_FEATURES_PER_OPPONENT * opponents,
         GLOBAL_FEATURES
         + GLOBAL_FEATURES_PER_OPPONENT * opponents
-        + GLOBAL_FEATURES_MULTIPLAYER,
+        + GLOBAL_FEATURES_MULTIPLAYER
+        + num_skills,
     )
 
 
@@ -279,6 +281,12 @@ def encode(env, s, seat):
                 ),
             ]
         )
+
+    if env.num_skills:
+        # Skill -1 (none) is all zeros, so a network warm-started with zero
+        # weights for these inputs plays exactly as before.
+        skill = jax.nn.one_hot(s.skill[seat], env.num_skills, dtype=jnp.float32)
+        globals_ = jnp.concatenate([globals_, skill])
 
     return Obs(nodes=nodes, edges=edges, tiles=tiles, globals=globals_)
 
