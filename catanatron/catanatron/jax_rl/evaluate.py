@@ -38,6 +38,8 @@ class Arena:
     """
 
     def __init__(self, env, policy, num_envs=256, ticks=800):
+        if num_envs < 1 or ticks < 1:
+            raise ValueError("Arena requires positive num_envs and ticks")
         self.env = env
         self.policy = policy
         self.num_envs = num_envs
@@ -82,10 +84,29 @@ class Arena:
             counts = jnp.stack([won.sum(), lost.sum(), drew.sum()])
             return (states, seat_a), counts
 
-        _, counts = jax.lax.scan(
-            tick, (states, seat_a), jax.random.split(k_loop, self.ticks)
+        # Retain the original key sequence. If the window was too short to
+        # observe a result, continue the games instead of recording a false tie.
+        keys = jax.random.split(k_loop, self.ticks)
+
+        def more(carry):
+            i, _, counts = carry
+            return (i < self.ticks) | (counts.sum() == 0)
+
+        def step(carry):
+            i, games, totals = carry
+            key = jax.lax.cond(
+                i < self.ticks,
+                lambda _: keys[i],
+                lambda _: jax.random.fold_in(k_loop, i),
+                None,
+            )
+            games, counts = tick(games, key)
+            return i + 1, games, totals + counts
+
+        _, _, counts = jax.lax.while_loop(
+            more, step, (0, (states, seat_a), jnp.zeros(3, jnp.int32))
         )
-        return counts.sum(axis=0)
+        return counts
 
     def _match_network(self, key, params_a, params_b, skill_a, skill_b):
         return self._play(
@@ -117,6 +138,8 @@ class Arena:
         """payoff is A's mean reward: +1 a win, -1/(P-1) a loss, so 0 for equals."""
         wins, losses, draws = (int(x) for x in counts)
         games = wins + losses + draws
+        if not games:
+            raise ValueError("No completed games in payoff estimate")
         loss = 1.0 / (self.env.num_players - 1)
         return {
             "wins": wins,

@@ -31,7 +31,7 @@ from catanatron.models.player import Color, Player
 class _Model:
     """A loaded agent and its compiled functions."""
 
-    def __init__(self, path):
+    def __init__(self, path, greedy=False):
         import jax
         import jax.numpy as jnp
 
@@ -40,11 +40,11 @@ class _Model:
         from catanatron.jax_rl.bridge import ActionCodec, state_from_game
         from catanatron.jax_rl.env import CatanEnv
         from catanatron.jax_rl.network import GraphPolicy
-        from catanatron.jax_rl.obs import encode_current
+        from catanatron.jax_rl.obs import encode, encode_current
         from catanatron.jax_rl.skills import SkillSet, skill_index
 
         file, _, chosen_skill = str(path).partition("@")
-        members, meta = _load_members(Path(file), checkpoint)
+        members, meta = _load_members(Path(file), checkpoint, greedy)
         self.members = [params for _, params, _ in members]
         self.member_kinds = [kind for kind, _, _ in members]
         skill_names = tuple(meta.get("skills", ()))
@@ -93,16 +93,47 @@ class _Model:
 
         self.logits = logits
 
+        @jax.jit
+        def after_build(params, states, actions, skill):
+            from .env import Chance
+
+            seat = states.current[0]
+            states = jax.tree_util.tree_map(
+                lambda x: jnp.repeat(x, actions.size, axis=0), states
+            )
+            if env.num_skills:
+                states = states._replace(skill=jnp.full_like(states.skill, skill))
+            zeros = jnp.zeros_like(actions)
+            successors = env.apply_chance(
+                states, actions, Chance(dice=zeros + 6, stolen=zeros)
+            )
+            values = jax.vmap(lambda s: policy.apply(params, encode(env, s, seat))[1])(
+                successors
+            )
+            return values, successors.winner == seat
+
+        def evaluate_builds(game, active, actions):
+            return jax.device_get(
+                after_build(
+                    self.members[active],
+                    state_from_game(game, env.topo),
+                    jnp.asarray(actions, jnp.int32),
+                    self.member_skills[active],
+                )
+            )
+
+        self.evaluate_builds = evaluate_builds
+
 
 _MODELS = {}
 
 
-def _model(path):
+def _model(path, greedy=False):
     """Compiling takes seconds, and the web server rebuilds players from the database
     on every request, so models are shared per process and never pickled."""
-    if path not in _MODELS:
-        _MODELS[path] = _Model(path)
-    return _MODELS[path]
+    if (path, greedy) not in _MODELS:
+        _MODELS[path, greedy] = _Model(path, greedy)
+    return _MODELS[path, greedy]
 
 
 class JaxPlayer(Player):
@@ -113,19 +144,28 @@ class JaxPlayer(Player):
     greedy: take the most likely action instead of sampling ("0"/"1" from the CLI)
     """
 
-    def __init__(self, color, path="runs/ppo/best.npz", greedy=False, is_bot=True):
+    def __init__(
+        self,
+        color,
+        path="runs/ppo/best.npz",
+        greedy=False,
+        is_bot=True,
+        *,
+        build_width=0,
+    ):
         super().__init__(color, is_bot)
+        self.build_width = int(build_width)
         self.path = str(path)
         self.greedy = str(greedy).lower() not in ("0", "false", "no", "")
         self._game_id = None
         self._active = 0
         self._rng = np.random.default_rng()
-        _model(self.path)
+        _model(self.path, self.greedy)
 
     def decide(self, game, playable_actions):
         if len(playable_actions) == 1:
             return playable_actions[0]
-        model = _model(self.path)
+        model = _model(self.path, self.greedy)
         if self._game_id != game.id:
             self._game_id = game.id
             self._active = self._rng.choice(len(model.members), p=model.weights)
@@ -136,7 +176,34 @@ class JaxPlayer(Player):
         ]
         scores = logits[choices]
         if self.greedy:
-            return playable_actions[int(scores.argmax())]
+            best = int(scores.argmax())
+            width = getattr(self, "build_width", 0)
+            if width > 1 and model.member_kinds[self._active] < 0:
+                from catanatron.models.enums import ActionType
+
+                kind = playable_actions[best].action_type
+                if kind in (
+                    ActionType.BUILD_CITY,
+                    ActionType.BUILD_ROAD,
+                    ActionType.BUILD_SETTLEMENT,
+                ):
+                    ids = [
+                        i
+                        for i in np.argsort(-scores)
+                        if playable_actions[i].action_type == kind
+                    ][:width]
+                    if len(ids) > 1:
+                        actions = [choices[i] for i in ids]
+                        values, won = model.evaluate_builds(
+                            game,
+                            self._active,
+                            actions + [actions[0]] * (width - len(ids)),
+                        )
+                        rank = values[: len(ids)] + 0.05 * (scores[ids] - scores[best])
+                        best = ids[
+                            int(np.argmax(np.where(won[: len(ids)], np.inf, rank)))
+                        ]
+            return playable_actions[best]
         scores = scores - scores.max()
         probabilities = np.exp(scores)
         probabilities /= probabilities.sum()
@@ -146,7 +213,7 @@ class JaxPlayer(Player):
         return f"JaxPlayer:{self.color.value}({self.path})"
 
 
-def _load_members(path, checkpoint):
+def _load_members(path, checkpoint, greedy=False):
     """Returns ([(kind, params, skill)], meta with weights and skill names)."""
     if path.is_dir():
         data = json.loads((path / "population.json").read_text())
@@ -154,7 +221,14 @@ def _load_members(path, checkpoint):
         members = []
         weights = []
         for name, kind, weight, skill in zip(
-            data["names"], data["kinds"], data["strategy"], skills
+            data["names"],
+            data["kinds"],
+            (
+                data.get("greedy_strategy", data["strategy"])
+                if greedy
+                else data["strategy"]
+            ),
+            skills,
         ):
             if weight <= 0:
                 continue

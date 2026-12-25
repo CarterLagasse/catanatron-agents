@@ -56,6 +56,7 @@ This repository is a local fork of the original [catanatron](https://github.com/
 - The PPO and PSRO agents behind the web UI's Easy, Medium and Hard opponents, trained with `jax_rl/`
 - Their strength is in the JAX [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md)
 - JAX PPO on an RTX 4050 recorded **~300× the reported training throughput** of legacy PPO (38,800 vs. ~122 steps/s), though [step definitions and workloads differ](catanatron/catanatron/jax_rl/PERFORMANCE.md).
+- [PSRO v3 audit and GPU measurements](catanatron/catanatron/jax_rl/PSRO_V3.md) cover the experimental four-player trainer.
 
 ### Enhanced Web UI (`ui/`) — **Complete Rewrite (new_interface)**
 
@@ -101,6 +102,7 @@ in `ppo_agents/` (gitignored) through `/api/ppo-agents`.
 - This is the recommended way to train; see its [README](catanatron/catanatron/jax_rl/README.md), [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md), [IMPROVING.md](catanatron/catanatron/jax_rl/IMPROVING.md), [PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md) and [PSRO_AND_SKILLS.md](catanatron/catanatron/jax_rl/PSRO_AND_SKILLS.md)
 
 ### Benchmarking Against Published Agents (`catanatron/catanatron/sota/`)
+- [Benchmark suites](benchmarks/README.md) compare historical SB3 checkpoints, JAX agents, built-in bots, HexMachina, CatanGRIP and SmartSettlers. JSettlers runs separately.
 - `HM` player: the LLM-evolved HexMachina players from "Agents of Change" (arXiv:2506.04651), usable anywhere a player code is (`catanatron-play --players=HM,AB`)
 - `catanatron-jsettlers`: plays any catanatron player against the JSettlers2 robots on a real JSettlers server
 - See its [README](catanatron/catanatron/sota/README.md)

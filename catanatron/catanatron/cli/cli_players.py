@@ -121,6 +121,22 @@ CLI_PLAYERS.append(
 )
 
 
+def _build_search(color, path, width="4"):
+    from catanatron.jax_rl.jax_player import JaxPlayer
+
+    return JaxPlayer(color, path, greedy=True, build_width=int(width))
+
+
+CLI_PLAYERS.append(
+    CliPlayer(
+        "JAXSEARCH",
+        "JaxBuildSearch",
+        "Experimental one-step search over build locations. JAXSEARCH:PATH:WIDTH",
+        _build_search,
+    )
+)
+
+
 def _hexmachina_import_fn(color, *args):
     # Imported lazily: the first use downloads the evolved player files.
     from catanatron.sota.hexmachina import HexMachinaPlayer

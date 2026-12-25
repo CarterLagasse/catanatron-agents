@@ -80,6 +80,28 @@ def _jsettlers(player, log_dir, games=300):
 # Flags stay in name/value pairs, which is easier to read than black's layout.
 # fmt: off
 RECIPES = {
+    "psro4-v3": (
+        "Four-player v3, warm started from v2 with historical and heuristic opponents.",
+        [
+            Stage(
+                "train", "gpu", PSRO,
+                [
+                    "--v3", "--run-dir", "runs/gpu/psro4_v3", "--num-players", "4",
+                    "--hidden", "48", "--rounds", "3", "--num-envs", "256",
+                    "--rollout-ticks", "128", "--iterations", "12",
+                    "--first-response-timesteps", "24000000",
+                    "--response-timesteps", "24000000",
+                    "--eval-envs", "512", "--meta-batches", "8",
+                    "--scripted-population", "heuristic",
+                    "--init-from", f"{V2}/br_11.npz",
+                    "--seed-member", f"v1={V1}/br_11.npz",
+                    "--seed-member", f"v2_09={V2}/br_09.npz",
+                    "--seed", "12", "--resume",
+                ],
+                needs=[f"{V2}/br_11.npz", f"{V1}/br_11.npz", f"{V2}/br_09.npz"],
+            ),
+        ],
+    ),
     "psro4-tuned": (
         "4-player PSRO with every change the analysis supports: warm started from v2, "
         "v1 and the widened 1v1 agent in the population from the start, payoffs "
@@ -308,12 +330,15 @@ def command(stage):
         return [sys.executable, *argv], env
     if sys.platform != "win32":
         env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+        if "--v3" in argv:
+            env["JAX_PLATFORMS"] = "cuda"
         return [sys.executable, *argv], env
     repo = _wsl_path(ROOT)
     python = os.environ.get("CATAN_WSL_PYTHON", "/root/catan-gpu/bin/python")
     quoted = " ".join(f"'{a}'" for a in argv)
+    backend = "JAX_PLATFORMS=cuda " if "--v3" in argv else ""
     script = (
-        f"export PYTHONPATH={repo}/catanatron XLA_PYTHON_CLIENT_PREALLOCATE=false "
+        f"export {backend}PYTHONPATH={repo}/catanatron XLA_PYTHON_CLIENT_PREALLOCATE=false "
         f"PYTHONUNBUFFERED=1; cd {repo}; exec {python} {quoted}"
     )
     distro = os.environ.get("CATAN_WSL_DISTRO", "Ubuntu-24.04")
