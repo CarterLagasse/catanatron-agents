@@ -146,7 +146,9 @@ class Trainer:
         if min(config.pool_fraction, config.scripted_fraction, config.num_self) < 0:
             raise ValueError("Opponent groups must fit within num_envs after rounding")
         if min(config.num_envs, config.rollout_ticks, config.num_minibatches) <= 0:
-            raise ValueError("num_envs, rollout_ticks and num_minibatches must be positive")
+            raise ValueError(
+                "num_envs, rollout_ticks and num_minibatches must be positive"
+            )
         self.config = config
         self.env = CatanEnv(
             config.map_type,

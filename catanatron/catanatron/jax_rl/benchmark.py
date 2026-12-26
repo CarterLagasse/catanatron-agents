@@ -31,6 +31,7 @@ def _timed(fn, repeats=5):
 
 def simulate(env, states, key, ticks):
     """Play uniformly random legal actions, including automatic restarts."""
+
     def tick(states, key):
         choice, chance = jax.random.split(key)
         masks = jax.vmap(env.legal_mask)(states)
@@ -136,8 +137,12 @@ def main():
     parser.add_argument("--num-players", type=int, default=2, choices=[2, 3, 4])
     args = parser.parse_args()
     results = measure(
-        args.num_envs, args.hidden, args.rounds, args.iterations,
-        args.num_players, args.sim_ticks
+        args.num_envs,
+        args.hidden,
+        args.rounds,
+        args.iterations,
+        args.num_players,
+        args.sim_ticks,
     )
     for name, value in results.items():
         print(
