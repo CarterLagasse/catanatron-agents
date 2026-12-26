@@ -3,9 +3,9 @@ GPU and then measuring in the engine on the CPU. Stages run in order, each with 
 own log, are retried if they crash, and pick up where they stopped when rerun.
 
     python -m catanatron.jax_rl.recipes list
-    python -m catanatron.jax_rl.recipes show psro4-tuned      # print the commands
+    python -m catanatron.jax_rl.recipes show psro4-v3      # print the commands
     python -m catanatron.jax_rl.recipes check                 # validate every recipe
-    python -m catanatron.jax_rl.recipes run psro4-tuned       # train and measure
+    python -m catanatron.jax_rl.recipes run psro4-v3       # train and measure
     python -m catanatron.jax_rl.recipes run psro4-skills --from engine
 
 Nothing trains until `run`. PSRO_AND_SKILLS.md explains what each recipe tests.
@@ -31,10 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 RETRIES = 3
 SKILLS_4P = "balanced,expand,cities,roads,army,devcards,ports"
-# The best 4-player agents so far, and the 1v1 GPU PSRO agent widened to 4 players.
-V2 = "runs/gpu/psro4_v2"
-V1 = "runs/gpu/psro4"
-WIDENED = "runs/widened/psro4"
+V3 = "agents/psro-v3"
 EVAL_4P = ["--num-players", "4", "--workers", "8", "--vs", "F=1000", "--vs", "AB:2=300"]
 PPO = "catanatron.jax_rl.ppo"
 PSRO = "catanatron.jax_rl.psro"
@@ -86,55 +83,20 @@ RECIPES = {
             Stage(
                 "train", "gpu", PSRO,
                 [
-                    "--v3", "--run-dir", "runs/gpu/psro4_v3", "--num-players", "4",
+                    "--run-dir", "runs/gpu/psro4_v3", "--num-players", "4",
                     "--hidden", "48", "--rounds", "3", "--num-envs", "256",
                     "--rollout-ticks", "128", "--iterations", "12",
                     "--first-response-timesteps", "24000000",
                     "--response-timesteps", "24000000",
                     "--eval-envs", "512", "--meta-batches", "8",
                     "--scripted-population", "heuristic",
-                    "--init-from", f"{V2}/br_11.npz",
-                    "--seed-member", f"v1={V1}/br_11.npz",
-                    "--seed-member", f"v2_09={V2}/br_09.npz",
+                    "--init-from", f"{V3}/init.npz",
+                    "--seed-member", f"v1={V3}/v1.npz",
+                    "--seed-member", f"v2_09={V3}/v2_09.npz",
                     "--seed", "12", "--resume",
                 ],
-                needs=[f"{V2}/br_11.npz", f"{V1}/br_11.npz", f"{V2}/br_09.npz"],
+                needs=[f"{V3}/init.npz", f"{V3}/v1.npz", f"{V3}/v2_09.npz"],
             ),
-        ],
-    ),
-    "psro4-tuned": (
-        "4-player PSRO with every change the analysis supports: warm started from v2, "
-        "v1 and the widened 1v1 agent in the population from the start, payoffs "
-        "measured from twice the games, a rating-based stop and a population cap.",
-        [
-            Stage(
-                "train",
-                "gpu",
-                PSRO,
-                [
-                    "--run-dir", "runs/gpu/psro4_tuned", "--num-players", "4",
-                    "--iterations", "16", "--first-response-timesteps", "24000000",
-                    "--response-timesteps", "24000000", "--eval-envs", "1024",
-                    "--eval-ticks", "1600", "--scripted-population", "heuristic",
-                    "--init-from", f"{V2}/br_11.npz",
-                    "--seed-member", f"v1={V1}/br_11.npz",
-                    "--seed-member", f"widened={WIDENED}/br_11.npz",
-                    "--patience", "4", "--max-members", "8", "--seed", "6",
-                    "--resume",
-                ],
-                needs=[f"{V2}/br_11.npz", f"{V1}/br_11.npz", f"{WIDENED}/br_11.npz"],
-            ),
-            Stage(
-                "engine",
-                "cpu",
-                TOURNAMENT,
-                [
-                    "--run-dir", "runs/gpu/psro4_tuned_eval", "--seed", "500000",
-                    "--agent", "tuned=runs/gpu/psro4_tuned:1",
-                    "--agent", f"v2={V2}:1", *EVAL_4P,
-                ],
-            ),
-            _jsettlers("runs/gpu/psro4_tuned:1", "runs/gpu/psro4_tuned_jsettlers"),
         ],
     ),
     "skills-4p": (
@@ -149,11 +111,11 @@ RECIPES = {
                 [
                     "--run-dir", "runs/gpu/skills4", "--num-players", "4",
                     "--skills", SKILLS_4P, "--style-scale", "0.25",
-                    "--init-from", f"{V2}/br_11.npz", "--timesteps", "100000000",
+                    "--init-from", f"{V3}/init.npz", "--timesteps", "100000000",
                     "--learning-rate", "5e-4", "--eval-every", "100", "--seed", "7",
                 ],
                 resume_when="runs/gpu/skills4/latest.npz",
-                needs=[f"{V2}/br_11.npz"],
+                needs=[f"{V3}/init.npz"],
             ),
             Stage(
                 "report",
@@ -193,15 +155,15 @@ RECIPES = {
                     "--run-dir", "runs/gpu/psro4_skills", "--num-players", "4",
                     "--iterations", "14", "--first-response-timesteps", "24000000",
                     "--response-timesteps", "24000000", "--eval-envs", "1024",
-                    "--eval-ticks", "1600", "--scripted-population", "heuristic",
+                    "--scripted-population", "heuristic",
                     "--init-from", "runs/gpu/skills4/latest.npz",
                     "--seed-skills", "runs/gpu/skills4/latest.npz",
-                    "--seed-member", f"v2={V2}/br_11.npz",
+                    "--seed-member", f"v2={V3}/init.npz",
                     "--response-skills", "cycle", "--style-scale", "0.1",
                     "--patience", "7", "--max-members", "12", "--seed", "8",
                     "--resume",
                 ],
-                needs=["runs/gpu/skills4/latest.npz", f"{V2}/br_11.npz"],
+                needs=["runs/gpu/skills4/latest.npz", f"{V3}/init.npz"],
             ),
             Stage(
                 "engine",
@@ -210,40 +172,10 @@ RECIPES = {
                 [
                     "--run-dir", "runs/gpu/psro4_skills_eval", "--seed", "520000",
                     "--agent", "skills-psro=runs/gpu/psro4_skills:1",
-                    "--agent", f"v2={V2}:1", *EVAL_4P,
+                    "--agent", f"v3={V3}:1", *EVAL_4P,
                 ],
             ),
             _jsettlers("runs/gpu/psro4_skills:1", "runs/gpu/psro4_skills_jsettlers"),
-        ],
-    ),
-    "ppo4-restarts": (
-        "Control experiment: plain 4-player PPO from v1's starting point for v1's "
-        "296M steps, restarting the learning-rate decay 12 times as PSRO's responses "
-        "do. If it matches v1, PSRO's mixtures added nothing over training longer.",
-        [
-            Stage(
-                "train",
-                "gpu",
-                PPO,
-                [
-                    "--run-dir", "runs/gpu/ppo4_restarts", "--num-players", "4",
-                    "--init-from", f"{V1}/init.npz", "--timesteps", "296000000",
-                    "--learning-rate", "5e-4", "--lr-cycles", "12",
-                    "--eval-every", "200", "--seed", "9",
-                ],
-                resume_when="runs/gpu/ppo4_restarts/latest.npz",
-                needs=[f"{V1}/init.npz"],
-            ),
-            Stage(
-                "engine",
-                "cpu",
-                TOURNAMENT,
-                [
-                    "--run-dir", "runs/gpu/ppo4_restarts_eval", "--seed", "530000",
-                    "--agent", "ppo-restarts=runs/gpu/ppo4_restarts/latest.npz:1",
-                    "--agent", f"v1={V1}:1", *EVAL_4P,
-                ],
-            ),
         ],
     ),
     "psro-1v1-retrain": (
@@ -277,38 +209,6 @@ RECIPES = {
             ),
         ],
     ),
-    "exploit-v2": (
-        "How exploitable is v2? One response trained against a table of frozen v2 "
-        "only, then measured in the engine at a table of three v2s, where an equal "
-        "player wins 25%.",
-        [
-            Stage(
-                "train",
-                "gpu",
-                PSRO,
-                [
-                    "--run-dir", "runs/gpu/exploit_v2", "--num-players", "4",
-                    "--iterations", "1", "--first-response-timesteps", "48000000",
-                    "--eval-envs", "1024", "--eval-ticks", "1600",
-                    "--scripted-population", "", "--self-fraction", "0",
-                    "--init-from", f"{V2}/br_11.npz", "--seed", "11", "--resume",
-                ],
-                needs=[f"{V2}/br_11.npz"],
-            ),
-            Stage(
-                "engine",
-                "cpu",
-                TOURNAMENT,
-                [
-                    "--run-dir", "runs/gpu/exploit_v2_eval", "--seed", "550000",
-                    "--agent", "exploiter=runs/gpu/exploit_v2/br_00.npz:1",
-                    "--agent", f"v2-control={V2}/br_11.npz:1",
-                    "--num-players", "4", "--workers", "8",
-                    "--vs", f"JAX:{V2}/br_11.npz:1=600",
-                ],
-            ),
-        ],
-    ),
 }
 # fmt: on
 
@@ -330,13 +230,13 @@ def command(stage):
         return [sys.executable, *argv], env
     if sys.platform != "win32":
         env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-        if "--v3" in argv:
+        if stage.module == PSRO:
             env["JAX_PLATFORMS"] = "cuda"
         return [sys.executable, *argv], env
     repo = _wsl_path(ROOT)
     python = os.environ.get("CATAN_WSL_PYTHON", "/root/catan-gpu/bin/python")
     quoted = " ".join(f"'{a}'" for a in argv)
-    backend = "JAX_PLATFORMS=cuda " if "--v3" in argv else ""
+    backend = "JAX_PLATFORMS=cuda " if stage.module == PSRO else ""
     script = (
         f"export {backend}PYTHONPATH={repo}/catanatron XLA_PYTHON_CLIENT_PREALLOCATE=false "
         f"PYTHONUNBUFFERED=1; cd {repo}; exec {python} {quoted}"

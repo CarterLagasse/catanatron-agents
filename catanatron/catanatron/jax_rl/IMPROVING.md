@@ -403,7 +403,7 @@ items 2, 4 and 8.
   exploitable they are is unknown.
 - **How:** train a fresh response against frozen PSRO Hard alone: run `psro.py` with
   `--init-from` the agent, `--scripted-population ""`, `--self-fraction 0` and
-  `--iterations 1`. The `exploit-v2` recipe does this for the 4-player agent. A large
+  `--iterations 1`. The retired `exploit-v2` recipe did this for the 4-player agent. A large
   win rate in the engine would show a weakness and give a new member for the next run.
 
 ## Pitfalls

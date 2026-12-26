@@ -312,12 +312,9 @@ def test_psro_smoke_and_mixture_plays_engine_games(tmp_path):
         response_timesteps=16 * 8,
         num_envs=16,
         rollout_ticks=8,
-        pool_segments=2,
         hidden=8,
         rounds=1,
-        phase_iterations=1,
         eval_envs=8,
-        eval_ticks=16,
     )
     population = train_psro(config, tmp_path, log=lambda _: None)
     assert len(population) == len(config.scripted_population) + 2
@@ -340,12 +337,9 @@ def test_psro_includes_init_agent_and_resumes(tmp_path):
         response_timesteps=16 * 8,
         num_envs=16,
         rollout_ticks=8,
-        pool_segments=2,
         hidden=8,
         rounds=1,
-        phase_iterations=1,
         eval_envs=8,
-        eval_ticks=16,
     )
     env = CatanEnv("MINI")
     init = GraphPolicy(env, hidden=8, rounds=1).init(jax.random.PRNGKey(1))
@@ -598,8 +592,7 @@ def test_multiplayer_psro_fills_both_directions_of_the_payoffs(tmp_path):
         first_response_timesteps=16 * 8,
         response_timesteps=16 * 8,
         eval_envs=8,
-        eval_ticks=16,
-        **MULTIPLAYER,
+        **{k: v for k, v in MULTIPLAYER.items() if k not in ("pool_segments", "phase_iterations")},
     )
     population = train_psro(config, tmp_path, log=lambda _: None)
     assert population.names == ["random", "weighted", "heuristic", "br_00"]

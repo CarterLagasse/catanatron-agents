@@ -280,6 +280,15 @@ describe("history", () => {
     expect(recordAgainst(games, "X")).toEqual({ wins: 1, losses: 2 });
   });
 
+  test("counts full v3 tables separately from mixed tables", () => {
+    const bot = "JAX:psro-v3";
+    const games = [
+      { ...record("a", bot, true), players: ["HUMAN", bot, bot, bot] },
+      { ...record("b", bot, false), players: ["HUMAN", bot, "RANDOM", bot] },
+    ];
+    expect(recordAgainst(games, bot, 4)).toEqual({ wins: 1, losses: 0 });
+  });
+
   test("labels players by seat, with a fallback for unknown games", () => {
     expect(playerLabel(record("a", "X"), "BLUE")).toBe("PSRO - Hard");
     expect(playerLabel(undefined, "BLUE")).toBe("Blue");

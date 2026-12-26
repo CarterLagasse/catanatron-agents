@@ -38,9 +38,8 @@ way after a cut. It covers every holder and cut for 3 players with road lengths 
 - A game is called a draw after 1,000 turns.
 
 **Effect on trained agents:**
-- The site's agents in `agents/` (1v1) were trained under the old rules.
-- The 4-player PSRO agent was retrained under the new ones. It was about as strong as
-  before ([PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md)).
+- The original duel models were trained under the old rules.
+- The UI now defaults to you against three PSRO v3 bots under the corrected rules.
 
 Earlier rule fixes came from upstream:
 - deterministic discards (#362);
@@ -56,7 +55,7 @@ This repository is a local fork of the original [catanatron](https://github.com/
 - The PPO and PSRO agents behind the web UI's Easy, Medium and Hard opponents, trained with `jax_rl/`
 - Their strength is in the JAX [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md)
 - JAX PPO on an RTX 4050 recorded **~300× the reported training throughput** of legacy PPO (38,800 vs. ~122 steps/s), though [step definitions and workloads differ](catanatron/catanatron/jax_rl/PERFORMANCE.md).
-- [PSRO v3 audit and GPU measurements](catanatron/catanatron/jax_rl/PSRO_V3.md) cover the experimental four-player trainer.
+- [PSRO architecture history and GPU measurements](catanatron/catanatron/jax_rl/PSRO_V3.md) cover the changes from v1 through v3.
 
 ### Enhanced Web UI (`ui/`) — **Complete Rewrite (new_interface)**
 
@@ -98,7 +97,7 @@ in `ppo_agents/` (gitignored) through `/api/ppo-agents`.
 - Engine tournaments with paired confidence intervals (`python -m catanatron.jax_rl.tournament`)
 - Skill learning: one network that plays several styles (expand, cities, roads, army, dev cards, ports), usable as PSRO population members (`ppo.py --skills`, `psro.py --seed-skills`)
 - Ready-made training plans that train on the GPU, then measure in the engine (`python -m catanatron.jax_rl.recipes list`)
-- Results: the best 1v1 agent beats `ValueFunctionPlayer` (`F`) 74.6% of the time. The 4-player PSRO agent wins 59.5% at a table with three `F` bots, and 42.3% against three JSettlers robots, where an equal player would win 25%
+- Results: the best 1v1 agent beats `ValueFunctionPlayer` (`F`) 74.6% of the time. The 4-player PSRO v3 agent won 63% (63/100) at a table with three `F` bots, and 45.3% (136/300) against three JSettlers Smart robots, where an equal player would win 25%
 - This is the recommended way to train; see its [README](catanatron/catanatron/jax_rl/README.md), [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md), [IMPROVING.md](catanatron/catanatron/jax_rl/IMPROVING.md), [PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md) and [PSRO_AND_SKILLS.md](catanatron/catanatron/jax_rl/PSRO_AND_SKILLS.md)
 
 ### Benchmarking Against Published Agents (`catanatron/catanatron/sota/`)

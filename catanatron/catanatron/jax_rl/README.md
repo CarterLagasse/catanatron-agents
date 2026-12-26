@@ -17,8 +17,8 @@ not modelled, the same as in the gym environment. 1v1 is the default; see
 [PSRO_AND_SKILLS.md](PSRO_AND_SKILLS.md) analyses the PSRO runs and covers skill
 learning and the ready-made training recipes. To play
 against the agents, start the web server from the repository root in an environment
-with JAX, then pick a PSRO or PPO level as Player 2. They are listed only if their
-files exist under `runs/`.
+with JAX. The UI defaults to four-player v3. Duel levels remain available.
+Deployed models live under `agents/`.
 
 ## Train
 
@@ -26,7 +26,7 @@ files exist under `runs/`.
 # PPO: self-play, a league of past selves, and scripted bots
 python -m catanatron.jax_rl.ppo --run-dir runs/ppo --timesteps 50000000
 
-# PSRO: best responses against the Nash mixture of a growing population
+# PSRO: best responses against the estimated mixture of a growing population
 python -m catanatron.jax_rl.psro --run-dir runs/psro --iterations 12
 
 # Skills: one network, several styles (skills.py)
@@ -38,7 +38,7 @@ python -m catanatron.jax_rl.recipes list
 
 PPO writes `best.npz`, `latest.npz`, `snapshots/` and `metrics.jsonl`. PSRO writes one
 `br_XX.npz` per iteration and `population.json`, which holds the payoff matrix and
-the Nash mixture. `python -m catanatron.jax_rl.analyze_psro RUN_DIR` reports how a
+the estimated mixture. `python -m catanatron.jax_rl.analyze_psro RUN_DIR` reports how a
 PSRO run converged.
 
 ## Evaluate in the real engine
@@ -70,15 +70,15 @@ too slow to train on, so they are used only to measure.
 
 ```bash
 # Start from a 1v1 agent: --init-from widens a 1v1 checkpoint automatically
-python -m catanatron.jax_rl.psro --run-dir runs/psro4 --num-players 4     --init-from runs/gpu/psro/br_11.npz --scripted-population heuristic     --iterations 12 --first-response-timesteps 32000000 --response-timesteps 24000000     --eval-envs 512 --eval-ticks 1600 --resume
+bash train-v3.sh
 python -m catanatron.jax_rl.ppo --run-dir runs/ppo4 --num-players 4     --init-from runs/gpu/ppo/selected.npz
 
 # A 1v1 agent turned into a 4-player one without training, as a baseline
 python -m catanatron.jax_rl.widen runs/gpu/psro runs/widened/psro4 --num-players 4
 
 # Measure: engine games against a table of 3 bots, and the JSettlers robots
-python -m catanatron.jax_rl.tournament --run-dir runs/eval4 --num-players 4     --agent PSRO4=runs/psro4:1 --vs F=1000 --vs AB:2=300
-catanatron-jsettlers --player=JAX:runs/psro4:1 --num=300 --parallel=4
+python -m catanatron.jax_rl.tournament --run-dir runs/eval4 --num-players 4     --agent PSRO4=agents/psro-v3:1 --vs F=1000 --vs AB:2=300
+catanatron-jsettlers --player=JAX:agents/psro-v3:1 --num=300 --parallel=4
 ```
 
 An equally strong player wins 1 game in P. How it works:
@@ -94,8 +94,8 @@ An equally strong player wins 1 game in P. How it works:
 - **PPO.** In pool and scripted games the learner takes one random seat and the
   opponent fills all the others; in self-play games every seat learns.
 - **PSRO.** `payoffs[i, j]` is i's reward with j in every other seat, measured in both
-  directions. The meta-solver works on `(payoffs - payoffs.T) / 2`, which in 1v1 is
-  the payoff matrix itself. Responses train against tables drawn from the mixture.
+  directions. For multiplayer games, pairwise results initialize regret matching
+  against independently sampled opponents. See [PSRO v3](PSRO_V3.md).
 - **Warm starts.** `network.adapt_params` gives the new inputs zero weights and copies
   the 1v1 steal logit to every victim, so a widened agent first plays exactly as the
   1v1 one would, treating every opponent as "the opponent". The widened GPU PSRO
@@ -104,7 +104,7 @@ An equally strong player wins 1 game in P. How it works:
 A checkpoint records its player count, and an agent only plays games of that size.
 Older checkpoints, saved without a player count, are 1v1.
 
-[PSRO4_V2.md](PSRO4_V2.md) follows the latest 4-player run round by round, with its
+[PSRO4_V2.md](PSRO4_V2.md) follows the historical v2 run round by round, with its
 engine and JSettlers results.
 
 ## Layout

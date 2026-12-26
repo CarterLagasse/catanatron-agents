@@ -43,6 +43,7 @@ export type JaxAgent = {
   group?: string;
   level?: string;
   win_rate?: number;
+  num_players?: number;
 };
 
 /** Returns null if the server can't be reached. */

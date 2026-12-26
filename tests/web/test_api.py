@@ -269,7 +269,7 @@ def test_database_urls_use_the_installed_driver(url, expected):
 
 def test_every_agent_ships_in_the_repo():
     """A deploy only has what git tracks, so no agent may live in the ignored runs/."""
-    assert len(api.JAX_AGENTS) == 6
+    assert api.JAX_AGENTS["psro-v3"]["num_players"] == 4
     for agent in api.JAX_AGENTS.values():
         assert agent["path"].startswith("agents/")
         assert Path(agent["path"]).exists(), agent["path"]
@@ -399,3 +399,14 @@ def test_api_still_works_beside_the_ui(ui_client):
 
 def test_ui_is_not_served_unless_configured(client):
     assert client.get("/games/abc").status_code == 404
+
+
+def test_v3_table(client):
+    pytest.importorskip("jax")
+    bot = "JAX:psro-v3"
+    seats = ["HUMAN", bot, bot, bot]
+    for invalid in (seats[:2], seats[:3], seats[:3] + ["JAX:psro-hard"]):
+        assert client.post("/api/games", json={"players": invalid}).status_code == 400
+    assert client.post("/api/games", json={"players": seats, "map_template": "MINI"}).status_code == 400
+    response = client.post("/api/games", json={"players": seats})
+    assert response.get_json()["game_id"]

@@ -44,7 +44,9 @@ const toOpponent = (agent: JaxAgent): Opponent => ({
   group: agent.group ?? "Trained agents",
   level: agent.level ?? "Medium",
   note:
-    agent.win_rate !== undefined
+    agent.num_players === 4 && agent.win_rate !== undefined
+      ? `Wins ${agent.win_rate}% against three JSettlers Smart bots`
+      : agent.win_rate !== undefined
       ? `Wins ${Math.round(agent.win_rate)}% against a solid hand-written bot`
       : "Trained agent",
 });
@@ -83,8 +85,10 @@ export default function HomePage() {
 
   const humanCount = players.filter((player) => player === "HUMAN").length;
   const hasJaxAgent = players.some((player) => player.startsWith("JAX:"));
-  const jaxSetupInvalid = hasJaxAgent && (players.length !== 2 || mapTemplate !== "BASE");
-  const isDuel = players.length === 2 && players[0] === "HUMAN";
+  const tableSize = (key: string) => agents.find((a) => a.key === key)?.num_players ?? 2;
+  const jaxSetupInvalid = hasJaxAgent && (mapTemplate !== "BASE" ||
+    players.some((p) => p.startsWith("JAX:") && tableSize(p) !== players.length));
+
 
   const useTrainedSettings = () => {
     // The settings these agents trained on, which their measured strength assumes.
@@ -103,10 +107,11 @@ export default function HomePage() {
 
   useEffect(() => {
     fetchAgents().then((result) => {
-      // Start on a fair fight, unless the player already picked someone.
-      const preferred = result?.find((agent) => agent.level === "Medium" && agent.group === "PSRO");
+      // Keep the classic duel fallback when trained agents are unavailable.
+      const preferred = result?.find((agent) => agent.key === "JAX:psro-v3") ??
+        result?.find((agent) => agent.level === "Medium" && agent.group === "PSRO");
       if (preferred && !choiceMade.current) {
-        setPlayers(["HUMAN", preferred.key]);
+        setPlayers(["HUMAN", ...Array((preferred.num_players ?? 2) - 1).fill(preferred.key)]);
         useTrainedSettings();
       }
     });
@@ -114,7 +119,7 @@ export default function HomePage() {
 
   const pickOpponent = (key: string) => {
     choiceMade.current = true;
-    setPlayers(["HUMAN", key]);
+    setPlayers(["HUMAN", ...Array(tableSize(key) - 1).fill(key)]);
     if (key.startsWith("JAX:")) useTrainedSettings();
   };
 
@@ -149,7 +154,9 @@ export default function HomePage() {
     }
   };
 
-  const selected = isDuel ? players[1] : null;
+  const selected = players[0] === "HUMAN" && players.length === tableSize(players[1]) &&
+    players.slice(1).every((p) => p === players[1])
+    ? players[1] : null;
   const selectedOpponent = opponents.find((opponent) => opponent.key === selected);
   const playLabel = loading
     ? "Setting up the board"
@@ -204,7 +211,7 @@ export default function HomePage() {
                 {opponents
                   .filter((opponent) => opponent.group === group)
                   .map((opponent) => {
-                    const { wins, losses } = recordAgainst(games, opponent.key);
+                    const { wins, losses } = recordAgainst(games, opponent.key, tableSize(opponent.key));
                     return (
                       <button
                         key={opponent.key}
@@ -213,7 +220,7 @@ export default function HomePage() {
                         onClick={() => pickOpponent(opponent.key)}
                       >
                         <span className="opponent-top">
-                          <strong>{group === "Classic bots" ? opponent.label : opponent.level}</strong>
+                          <strong>{group === "Classic bots" || tableSize(opponent.key) === 4 ? opponent.label : opponent.level}</strong>
                           <span className="dots" aria-label={`Difficulty: ${opponent.level}`}>
                             {[1, 2, 3].map((dot) => (
                               <i key={dot} className={cn({ on: dot <= (LEVEL_DOTS[opponent.level] ?? 2) })} />
@@ -343,7 +350,7 @@ export default function HomePage() {
 
         {jaxSetupInvalid && (
           <Alert severity="error" className="home-alert">
-            PSRO and PPO agents only play 2-player games on the Base map.
+            Use the Base map with four players for PSRO v3 or two for other trained agents.
           </Alert>
         )}
 

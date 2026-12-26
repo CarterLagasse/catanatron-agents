@@ -55,14 +55,14 @@ export function playerLabel(game: GameRecord | undefined, color: Color) {
 }
 
 /** Wins and losses for a human against one opponent, in 2-player games. */
-export function recordAgainst(games: GameRecord[], opponent: string) {
+export function recordAgainst(games: GameRecord[], opponent: string, seats = 2) {
   const played = games.filter(
     (game) =>
       game.result &&
       game.result.humanWon !== null &&
-      game.players.length === 2 &&
+      game.players.length === seats &&
       game.players[0] === "HUMAN" &&
-      game.players[1] === opponent,
+      game.players.slice(1).every((key) => key === opponent),
   );
   const wins = played.filter((game) => game.result?.humanWon).length;
   return { wins, losses: played.length - wins };

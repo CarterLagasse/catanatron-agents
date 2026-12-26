@@ -33,9 +33,16 @@ MAX_SAVED_GAMES = int(os.environ.get("MAX_SAVED_GAMES", 0))
 # ppo_agents folder at repo root (mounted as /app/ppo_agents in docker)
 PPO_AGENTS_ROOT = Path("ppo_agents")
 
-# Difficulty levels trained with catanatron.jax_rl, measured in jax_rl/RESULTS.md. They
-# only know 1v1 on the BASE map. Player keys are "JAX:<name>".
+# BASE policies are trained for a specific table size. Duel agents default to two.
 JAX_AGENTS = {
+    "psro-v3": {
+        "label": "PSRO v3 (4 players)",
+        "path": "agents/psro-v3",
+        "group": "PSRO",
+        "level": "Hard",
+        "num_players": 4,
+        "win_rate": 45.3,
+    },
     "psro-easy": {
         "label": "PSRO - Easy",
         "path": "agents/psro-easy",
@@ -223,11 +230,13 @@ def post_game_endpoint():
         abort(400, description="'friendly_robber' must be a boolean")
 
     jax_keys = [k for k in player_keys if isinstance(k, str) and k.startswith("JAX:")]
-    if jax_keys and (len(player_keys) != 2 or map_template != "BASE"):
-        abort(400, description="JAX agents only play 2-player games on the BASE map")
     available = {agent["key"] for agent in _list_jax_agents()}
     if any(key not in available for key in jax_keys):
         abort(400, description="That JAX agent is not available on this server")
+    for key in jax_keys:
+        count = JAX_AGENTS[key[4:]].get("num_players", 2)
+        if len(player_keys) != count or map_template != "BASE":
+            abort(400, description=f"{key} requires {count} players on the BASE map")
 
     players = list(map(player_factory, zip(player_keys, Color)))
     catan_map = build_map(map_template)

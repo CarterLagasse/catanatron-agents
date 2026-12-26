@@ -180,10 +180,10 @@ These are in order of expected value. Each is now a flag, and a recipe runs it.
    weights didn't predict engine strength. After a run, play the last few members
    against `F` (`tournament.py --agent br_11=RUN/br_11.npz:1 ...`). Ship the best one,
    or the mixture if none stands out.
-6. **Find out what PSRO adds over PPO.** The `ppo4-restarts` recipe runs plain PPO from
+6. **Find out what PSRO adds over PPO.** The retired `ppo4-restarts` recipe ran plain PPO from
    v1's starting point for v1's 296M steps, restarting the learning-rate decay 12 times
    (`--lr-cycles 12`). If it matches v1, the mixtures added nothing so far.
-7. **Measure how exploitable v2 is.** The `exploit-v2` recipe trains one response
+7. **Measure how exploitable v2 is.** The retired `exploit-v2` recipe trained one response
    against v2 alone, then plays it at a table of three v2s in the engine. A win rate
    well above 25% shows a weakness, and the exploiter is then a good new member.
 8. **Try a wider network.** The network has 36K parameters and `hidden` 48 has never
@@ -311,41 +311,11 @@ If the meta-game stays a ladder even with seven styles, the styles are too alike
 weak to matter. Then the strength has to come from elsewhere: stronger opponents and a
 bigger network.
 
-## 5. Training recipes
+## 5. Current training recipes
 
-`recipes.py` runs each experiment end to end: training on the GPU (in WSL on Windows),
-then measuring on the CPU. Each stage has its own log in `runs/recipes/<recipe>/`, is
-retried 3 times if it crashes, and resumes when rerun. Nothing trains until `run`.
-
-```bash
-python -m catanatron.jax_rl.recipes list             # what each recipe tests
-python -m catanatron.jax_rl.recipes show skills-4p   # the exact commands
-python -m catanatron.jax_rl.recipes check            # parse every training stage's flags
-python -m catanatron.jax_rl.recipes run skills-4p
-python -m catanatron.jax_rl.recipes run psro4-skills --from engine
-```
-
-| Recipe | Stages | Estimated time | Tests |
-| --- | --- | --- | --- |
-| `psro4-tuned` | train, engine, jsettlers | 2.5–4 h GPU, then about 1 h CPU | items 1–4 of section 2, without skills |
-| `skills-4p` | train, report, engine | about 45 min GPU, then about 30 min CPU | whether 7 distinct styles emerge from v2, and how strong each is |
-| `psro4-skills` | train, engine, jsettlers | 3–3.5 h GPU, then about 1 h CPU | PSRO with skills (section 4). Run after `skills-4p` |
-| `ppo4-restarts` | train, engine | about 2 h GPU, then about 50 min CPU | whether PSRO beats PPO with restarts at equal steps |
-| `psro-1v1-retrain` | train, engine | about 1.5 h GPU, then about 1 h CPU | the 1v1 Hard agent retrained under the corrected rules |
-| `exploit-v2` | train, engine | about 20 min GPU, then about 10 min CPU | how exploitable v2 is |
-
-The times are estimates from the runs so far: 45,000–50,000 training steps/s on the
-RTX 4050 Laptop GPU when plugged in, and the last engine tournament's speed on the CPU. Set
-`CATAN_WSL_DISTRO`, `CATAN_WSL_USER` and `CATAN_WSL_PYTHON` if your WSL setup differs
-from the defaults. Keep the laptop plugged in with the lid open: closing it suspended
-the v2 run for 27 minutes.
-
-A suggested order, by what each result tells you:
-
-1. **`exploit-v2` and `skills-4p`:** cheap, and both tell you what the population is
-   missing.
-2. **`psro4-skills` or `psro4-tuned`:** whichever the first results favor.
-3. **`ppo4-restarts`:** run alongside, to know whether PSRO itself is worth keeping.
+Use `python -m catanatron.jax_rl.recipes list` for available plans.
+The [v3 guide](PSRO_V3.md) supersedes the original training recommendations.
+The analysis above describes the historical runs.
 
 ## 6. What changed in the code
 
