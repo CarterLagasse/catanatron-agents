@@ -65,16 +65,16 @@ class GameStarter(threading.Thread):
         self.finished = 0
         self.abandoned = []  # (game, reason)
         self.error = None
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def stop(self):
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self):
         try:
             self._run()
         except Exception as e:  # surfaced by the CLI
-            if not self._stop.is_set():
+            if not self._stop_event.is_set():
                 self.error = e
                 log.exception("game starter failed")
 
@@ -94,7 +94,7 @@ class GameStarter(threading.Thread):
             self._fill()
             check_every = min(5.0, self.stall_timeout / 4)
             next_check = time.monotonic() + check_every
-            while not self._stop.is_set() and (
+            while not self._stop_event.is_set() and (
                 self.running or self.finished < self.total
             ):
                 if time.monotonic() >= next_check:
