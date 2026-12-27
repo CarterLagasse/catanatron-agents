@@ -2,8 +2,9 @@
 
 The web app defaults to a human and three PSRO v3 players on BASE. The existing
 two-player PSRO and PPO levels are separate models. The server loads the greedy
-mixture in `agents/psro-v3/`. Each bot samples one network for the game.
-The shipped manifest and 15 networks suffice for inference without local runs.
+72M mixture in `agents/psro-v3-72m/`. Each bot samples one policy per game.
+The manifest combines 12 networks and a fixed heuristic. The original v3
+remains in `agents/psro-v3/` for training and benchmark comparisons.
 
 ## Architecture history
 
@@ -44,6 +45,44 @@ From the repository root in WSL, use `bash train-v3.sh --check` then
 and resumes `runs/gpu/psro4_v3`. The generic PSRO command also runs v3.
 Only v3 training runs resume. Historical populations remain readable for
 benchmarking, including the optional GPU comparisons that require local runs.
+
+## Interleaved training experiment
+
+Run `bash train-v3-long.sh --check` in Git Bash or WSL to load the population on CUDA.
+Git Bash automatically starts the CUDA environment in WSL Ubuntu-24.04.
+`bash train-v3-long.sh` starts or resumes training. Follow progress with
+`tail -f runs/gpu/psro4_v3_joint.log`. The optional `--smoke` uses a temporary
+directory and one update per network. Neither mode edits the web models.
+
+This experiment changes the training algorithm. Ordinary PSRO freezes older
+responses. Here, only the 12 native v3 responses learn (about 864M plies total).
+The three historical seeds are excluded from training and milestone exports.
+The original benchmark retains all 15 networks. The scripted heuristic stays fixed. Each
+network starts with fresh Adam state and has its own learning rate schedule,
+games and optimizer. A sweep gives every network 16 PPO updates (524,288
+simulator plies) or fewer at milestone boundaries. The first seat in the
+training order rotates each sweep. Every 12 sweeps the order is reshuffled.
+This balances position over a cycle, although updates are still sequential.
+
+The initial distribution renormalizes v3's stochastic mixture over the remaining
+members. After each turn, all 13
+members play four games each as the focal player against independent draws
+from the mixture. Multiply each probability by exp(0.08 × mean payoff),
+normalize and blend in 0.1% uniform exploration. Individual turns are noisy.
+The PPO opponent sampler also retains v3's history and bot shares. Games in
+progress retain their opponent identities, whose weights can change between
+turns. Training does not append new population members.
+
+The run saves `runs/gpu/psro4_v3_joint/resume.npz` every sweep. It can
+resume checkpoints from the previous four-update schedule without resetting
+the optimizer or mixture. An interruption replays work since the last save. At 24M, 48M
+and 72M plies per network (rounded up to complete 32,768-ply rollouts), the
+corresponding subdirectory contains a playable population. A separate greedy
+mixture is fitted with eight batches of 507 games. Its score in 2,048 fresh
+games against three original greedy v3 opponents is recorded in
+`population.json` under `versus_original_v3`. The baseline is 25%. Reusing
+evaluation seeds across milestones supports comparison. Production models
+are never promoted automatically.
 
 ## Training and evaluation
 

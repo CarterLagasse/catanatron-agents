@@ -403,6 +403,7 @@ def test_ui_is_not_served_unless_configured(client):
 
 def test_v3_table(client):
     pytest.importorskip("jax")
+    assert api.JAX_AGENTS["psro-v3"]["path"] == "agents/psro-v3-72m"
     bot = "JAX:psro-v3"
     seats = ["HUMAN", bot, bot, bot]
     for invalid in (seats[:2], seats[:3], seats[:3] + ["JAX:psro-hard"]):

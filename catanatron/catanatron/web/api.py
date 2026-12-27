@@ -36,12 +36,12 @@ PPO_AGENTS_ROOT = Path("ppo_agents")
 # BASE policies are trained for a specific table size. Duel agents default to two.
 JAX_AGENTS = {
     "psro-v3": {
-        "label": "PSRO v3 (4 players)",
-        "path": "agents/psro-v3",
+        "label": "PSRO v3 72M (4 players)",
+        "path": "agents/psro-v3-72m",
         "group": "PSRO",
         "level": "Hard",
         "num_players": 4,
-        "win_rate": 45.3,
+        "win_rate": 42.4,
     },
     "psro-easy": {
         "label": "PSRO - Easy",

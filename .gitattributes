@@ -1,0 +1,2 @@
+train-v3-long.sh text eol=lf
+benchmark-joint.sh text eol=lf

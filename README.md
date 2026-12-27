@@ -39,7 +39,7 @@ way after a cut. It covers every holder and cut for 3 players with road lengths 
 
 **Effect on trained agents:**
 - The original duel models were trained under the old rules.
-- The UI now defaults to you against three PSRO v3 bots under the corrected rules.
+- The UI now defaults to you against three PSRO v3 72M bots under the corrected rules.
 
 Earlier rule fixes came from upstream:
 - deterministic discards (#362);
@@ -97,7 +97,7 @@ in `ppo_agents/` (gitignored) through `/api/ppo-agents`.
 - Engine tournaments with paired confidence intervals (`python -m catanatron.jax_rl.tournament`)
 - Skill learning: one network that plays several styles (expand, cities, roads, army, dev cards, ports), usable as PSRO population members (`ppo.py --skills`, `psro.py --seed-skills`)
 - Ready-made training plans that train on the GPU, then measure in the engine (`python -m catanatron.jax_rl.recipes list`)
-- Results: the best 1v1 agent beats `ValueFunctionPlayer` (`F`) 74.6% of the time. The 4-player PSRO v3 agent won 63% (63/100) at a table with three `F` bots, and 45.3% (136/300) against three JSettlers Smart robots, where an equal player would win 25%
+- Results: the best 1v1 agent beats `ValueFunctionPlayer` (`F`) 74.6% of the time. The 4-player PSRO v3 72M agent won 69.5% (278/400) at a table with three `F` bots, and 42.4% (424/1,000) against three JSettlers Smart robots, where an equal player would win 25%
 - This is the recommended way to train; see its [README](catanatron/catanatron/jax_rl/README.md), [RESULTS.md](catanatron/catanatron/jax_rl/RESULTS.md), [IMPROVING.md](catanatron/catanatron/jax_rl/IMPROVING.md), [PSRO4_V2.md](catanatron/catanatron/jax_rl/PSRO4_V2.md) and [PSRO_AND_SKILLS.md](catanatron/catanatron/jax_rl/PSRO_AND_SKILLS.md)
 
 ### Benchmarking Against Published Agents (`catanatron/catanatron/sota/`)

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 595" font-family="Arial,sans-serif" fill="#183149" text-anchor="middle" font-size="15">
+<rect width="900" height="595" fill="#f8fafc"/>
+<text x="40" y="42" text-anchor="start" font-size="26" font-weight="bold">Four-player PSRO v3 · 12 completed rounds</text>
+<text x="40" y="78" text-anchor="start">New response vs previous mixture · 512 games per round · approximate 95% intervals</text><path d="M80 335L850 335" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="340">15%</text><path d="M80 280L850 280" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="285">20%</text><path d="M80 225L850 225" stroke="#e27e22" stroke-width="2"/>
+<text x="49" y="230">25%</text><path d="M80 170L850 170" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="175">30%</text><path d="M80 115L850 115" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="120">35%</text><text x="202" y="379">Minutes per completed round</text><text x="512" y="379">PPO training</text><text x="711" y="379">Evaluation and overhead</text><path d="M437 374L455 374" stroke="#22669b" stroke-width="10"/>
+<path d="M594 374L612 374" stroke="#4bb7ad" stroke-width="10"/>
+<path d="M80 520L850 520" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="525">0</text><path d="M80 465L850 465" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="470">5</text><path d="M80 410L850 410" stroke="#d3dde5" stroke-width="1"/>
+<text x="49" y="415">10</text><path d="M109 222.2225865889455L109 300.8243012487541" stroke="#699fc2" stroke-width="3"/>
+<circle cx="109" cy="261.5234439188498" r="6" fill="#174e79"/>
+<text x="109" y="315">21.7</text><path d="M109 520L109 418.8794602589" stroke="#22669b" stroke-width="34"/>
+<path d="M109 418.8794602589L109 402.0240030843" stroke="#4bb7ad" stroke-width="34"/>
+<text x="109" y="542">1</text><path d="M173 208.58675571758627L173 288.67888192802803" stroke="#699fc2" stroke-width="3"/>
+<circle cx="173" cy="248.63281882280717" r="6" fill="#174e79"/>
+<text x="173" y="315">22.9</text><path d="M173 520L173 428.0422016206667" stroke="#22669b" stroke-width="34"/>
+<path d="M173 428.0422016206667L173 411.5316496119833" stroke="#4bb7ad" stroke-width="34"/>
+<text x="173" y="542">2</text><path d="M237 147.74315680305648L237 233.5068549781741" stroke="#699fc2" stroke-width="3"/>
+<circle cx="237" cy="190.62500589061528" r="6" fill="#174e79"/>
+<text x="237" y="315">28.1</text><path d="M237 520L237 428.44317238096664" stroke="#22669b" stroke-width="34"/>
+<path d="M237 428.44317238096664L237 415.93962710696667" stroke="#4bb7ad" stroke-width="34"/>
+<text x="237" y="542">3</text><path d="M301 204.05143201788985L301 284.62045556369605" stroke="#699fc2" stroke-width="3"/>
+<circle cx="301" cy="244.33594379079295" r="6" fill="#174e79"/>
+<text x="301" y="315">23.2</text><path d="M301 520L301 439.05738205461665" stroke="#22669b" stroke-width="34"/>
+<path d="M301 439.05738205461665L301 425.33115228315" stroke="#4bb7ad" stroke-width="34"/>
+<text x="301" y="542">4</text><path d="M365 165.6883002684315L365 249.93671176891277" stroke="#699fc2" stroke-width="3"/>
+<circle cx="365" cy="207.81250601867214" r="6" fill="#174e79"/>
+<text x="365" y="315">26.6</text><path d="M365 520L365 439.58390102763326" stroke="#22669b" stroke-width="34"/>
+<path d="M365 439.58390102763326L365 424.80295148988336" stroke="#4bb7ad" stroke-width="34"/>
+<text x="365" y="542">5</text><path d="M429 167.9361190732987L429 251.9857679960598" stroke="#699fc2" stroke-width="3"/>
+<circle cx="429" cy="209.96094353467925" r="6" fill="#174e79"/>
+<text x="429" y="315">26.4</text><path d="M429 520L429 438.3674382126667" stroke="#22669b" stroke-width="34"/>
+<path d="M429 438.3674382126667L429 422.9815630547167" stroke="#4bb7ad" stroke-width="34"/>
+<text x="429" y="542">6</text><path d="M493 152.22330576697166L493 237.62045607828733" stroke="#699fc2" stroke-width="3"/>
+<circle cx="493" cy="194.9218809226295" r="6" fill="#174e79"/>
+<text x="493" y="315">27.7</text><path d="M493 520L493 438.80183898955" stroke="#22669b" stroke-width="34"/>
+<path d="M493 438.80183898955L493 422.90839183553334" stroke="#4bb7ad" stroke-width="34"/>
+<text x="493" y="542">7</text><path d="M557 208.5867557175863L557 288.67888192802803" stroke="#699fc2" stroke-width="3"/>
+<circle cx="557" cy="248.63281882280717" r="6" fill="#174e79"/>
+<text x="557" y="315">22.9</text><path d="M557 520L557 438.72639894941665" stroke="#22669b" stroke-width="34"/>
+<path d="M557 438.72639894941665L557 421.77601389194996" stroke="#4bb7ad" stroke-width="34"/>
+<text x="557" y="542">8</text><path d="M621 185.95761074047917L621 268.33927658499306" stroke="#699fc2" stroke-width="3"/>
+<circle cx="621" cy="227.1484436627361" r="6" fill="#174e79"/>
+<text x="621" y="315">24.8</text><path d="M621 520L621 438.01816621193325" stroke="#22669b" stroke-width="34"/>
+<path d="M621 438.01816621193325L621 420.98992643558324" stroke="#4bb7ad" stroke-width="34"/>
+<text x="621" y="542">9</text><path d="M685 170.18500114141506L685 254.03376095995765" stroke="#699fc2" stroke-width="3"/>
+<circle cx="685" cy="212.10938105068635" r="6" fill="#174e79"/>
+<text x="685" y="315">26.2</text><path d="M685 520L685 438.8487291385332" stroke="#22669b" stroke-width="34"/>
+<path d="M685 438.8487291385332L685 419.9304330521" stroke="#4bb7ad" stroke-width="34"/>
+<text x="685" y="542">10</text><path d="M749 176.93810432047619L749 260.17128287693913" stroke="#699fc2" stroke-width="3"/>
+<circle cx="749" cy="218.55469359870767" r="6" fill="#174e79"/>
+<text x="749" y="315">25.6</text><path d="M749 520L749 437.98034267361663" stroke="#22669b" stroke-width="34"/>
+<path d="M749 437.98034267361663L749 418.05140874284996" stroke="#4bb7ad" stroke-width="34"/>
+<text x="749" y="542">11</text><path d="M813 183.70106227232117L813 266.2989500211368" stroke="#699fc2" stroke-width="3"/>
+<circle cx="813" cy="225.000006146729" r="6" fill="#174e79"/>
+<text x="813" y="315">25.0</text><path d="M813 520L813 438.9156180736501" stroke="#22669b" stroke-width="34"/>
+<path d="M813 438.9156180736501L813 419.66226552536676" stroke="#4bb7ad" stroke-width="34"/>
+<text x="813" y="542">12</text><text x="450" y="578">Round  ·  Orange line = equal play (25%). Draws count as a quarter win. Opponents change each round.</text></svg>
